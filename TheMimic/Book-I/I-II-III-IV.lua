@@ -1610,7 +1610,7 @@ Control4:Toggle({
 local saigomoEnabled = false
 local followConnection
 local hitboxConnection
-local SAIGOMO_FLOAT_HEIGHT = 27
+local SAIGOMO_FLOAT_HEIGHT = -25
 local DESIRED_SIZE = Vector3.new(150, 21, 21)
 
 local function getSaigomo()
