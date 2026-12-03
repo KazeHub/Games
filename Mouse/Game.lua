@@ -27,6 +27,35 @@ local Window = KazeUI:CreateWindow({
     },
 })
 
+local KazeUI = KazeUI or loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/KazeHub/UI/refs/heads/main/UILibrary.lua.txt"
+))()
+
+local Window = KazeUI:CreateWindow({
+    Title = "MOUSE",
+    Author = "KAZE",
+    Version = "",
+    Size = UDim2.fromOffset(700, 400),
+    Icon = "79414074886215",
+    Theme = "Obsidian",
+    PerformanceMode = true,
+    HidableTab = true,
+
+    PopupTitle = "Welcome to KAZE HUB",
+    PopupContent = "Thank You for using my script!",
+    DiscordLink = "https://discord.gg/DKGRny4DD",
+    DiscordName = "Join our server",
+    YoutubeLink = "https://www.youtube.com/@Kaze_Hub",
+    YoutubeName = "KazeHub",
+
+    OpenButton = {
+        Icon = "79414074886215",
+        Shape = "square",
+        Hidable = false,
+        Size = UDim2.fromOffset(60, 60)
+    },
+})
+
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
@@ -391,12 +420,45 @@ GameFPS:Button({
     end
 })
 
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
+local Workspace = game:GetService("Workspace")
 local Camera = Workspace.CurrentCamera
 
+local function randomDelay(min, max)
+    return task.wait(math.random(min * 100, max * 100) / 100)
+end
+
+local function jitterPosition(cf, amount)
+    local offset = Vector3.new(
+        (math.random() - 0.5) * amount,
+        (math.random() - 0.5) * amount,
+        (math.random() - 0.5) * amount
+    )
+    return cf + offset
+end
+
+local function getHrp()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function safeTp(cf)
+    local hrp = getHrp()
+    if not hrp then return false end
+    local success = pcall(function()
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+        hrp.CFrame = cf
+    end)
+    if success then
+        randomDelay(0.1, 0.3)
+    end
+    return success
+end
+
+local Main = Window:CreateTab({ Title = "Player", Icon = "user" })
 local MainTab = Window:CreateTab({ Title = "Main", Icon = "house" })
 local MainSub = MainTab:CreateSubTab({ Title = "Main", Icon = "house", Default = true })
 local ESPSub = MainTab:CreateSubTab({ Title = "ESP", Icon = "eye", Default = false })
@@ -404,49 +466,33 @@ local ESPSub = MainTab:CreateSubTab({ Title = "ESP", Icon = "eye", Default = fal
 local safePos = Vector3.new(-1, 85, 428)
 local lifeboatCFrame = CFrame.new(-1.5, 90, 646, -1, 0, 0, 0, 0.991459846, -0.130412206, -0, -0.130412206, -0.991459966)
 
-local function getHrp()
-	local char = LocalPlayer.Character
-	return char and char:FindFirstChild("HumanoidRootPart")
-end
-
-local function tpTo(cf)
-	local hrp = getHrp()
-	if not hrp then return false end
-	pcall(function()
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		hrp.CFrame = cf
-	end)
-	return true
-end
-
 local function getObjectPosition(obj)
-	if not obj or not obj.Parent then return nil end
-	if obj:IsA("Model") then
-		return obj:GetPivot().Position
-	end
-	if obj:IsA("BasePart") then
-		return obj.Position
-	end
-	local part = obj:FindFirstChildWhichIsA("BasePart", true)
-	return part and part.Position or nil
+    if not obj or not obj.Parent then return nil end
+    if obj:IsA("Model") then
+        return obj:GetPivot().Position
+    end
+    if obj:IsA("BasePart") then
+        return obj.Position
+    end
+    local part = obj:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
 end
 
 local validSearchTargets = {
-	CoalPit = "Model",
-	PotatoSack = "MeshPart",
-	Bed = "Model",
-	Barrel = "Model"
+    CoalPit = "Model",
+    PotatoSack = "MeshPart",
+    Bed = "Model",
+    Barrel = "Model"
 }
 
 local function isTargetSearchObject(obj)
-	if not obj or not obj.Parent then return false end
-	local expected = validSearchTargets[obj.Name]
-	if not expected then return false end
-	if expected == "MeshPart" then
-		return obj:IsA("MeshPart") or obj:IsA("BasePart")
-	end
-	return obj:IsA(expected)
+    if not obj or not obj.Parent then return false end
+    local expected = validSearchTargets[obj.Name]
+    if not expected then return false end
+    if expected == "MeshPart" then
+        return obj:IsA("MeshPart") or obj:IsA("BasePart")
+    end
+    return obj:IsA(expected)
 end
 
 local objectHighlights = {}
@@ -454,66 +500,66 @@ local objectAddedConn = nil
 local objectEspEnabled = false
 
 local function clearObjectESP()
-	objectEspEnabled = false
-	if objectAddedConn then
-		pcall(function() objectAddedConn:Disconnect() end)
-		objectAddedConn = nil
-	end
-	for target, hl in pairs(objectHighlights) do
-		pcall(function()
-			if hl and hl.Parent then
-				hl:Destroy()
-			end
-		end)
-		objectHighlights[target] = nil
-	end
+    objectEspEnabled = false
+    if objectAddedConn then
+        pcall(function() objectAddedConn:Disconnect() end)
+        objectAddedConn = nil
+    end
+    for target, hl in pairs(objectHighlights) do
+        pcall(function()
+            if hl and hl.Parent then
+                hl:Destroy()
+            end
+        end)
+        objectHighlights[target] = nil
+    end
 end
 
 local function applyObjectESP(obj)
-	if not objectEspEnabled or not isTargetSearchObject(obj) then return end
-	if objectHighlights[obj] then return end
-	pcall(function()
-		local hl = Instance.new("Highlight")
-		hl.Name = "KazeObjectESP"
-		hl.FillColor = Color3.fromRGB(255, 220, 0)
-		hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-		hl.FillTransparency = 0.5
-		hl.OutlineTransparency = 0
-		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		hl.Adornee = obj
-		hl.Parent = obj
-		objectHighlights[obj] = hl
-	end)
+    if not objectEspEnabled or not isTargetSearchObject(obj) then return end
+    if objectHighlights[obj] then return end
+    pcall(function()
+        local hl = Instance.new("Highlight")
+        hl.Name = "KazeObjectESP"
+        hl.FillColor = Color3.fromRGB(255, 220, 0)
+        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+        hl.FillTransparency = 0.5
+        hl.OutlineTransparency = 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Adornee = obj
+        hl.Parent = obj
+        objectHighlights[obj] = hl
+    end)
 end
 
 ESPSub:Toggle({
-	Title = "ESP Search Objects",
-	Default = false,
-	Callback = function(state)
-		clearObjectESP()
-		if not state then return end
-		objectEspEnabled = true
+    Title = "ESP Search Objects",
+    Default = false,
+    Callback = function(state)
+        clearObjectESP()
+        if not state then return end
+        objectEspEnabled = true
 
-		task.spawn(function()
-			local descendants = Workspace:GetDescendants()
-			for i = 1, #descendants do
-				if not objectEspEnabled then break end
-				local obj = descendants[i]
-				if isTargetSearchObject(obj) then
-					applyObjectESP(obj)
-				end
-				if i % 150 == 0 then
-					task.wait()
-				end
-			end
-		end)
+        task.spawn(function()
+            local descendants = Workspace:GetDescendants()
+            for i = 1, #descendants do
+                if not objectEspEnabled then break end
+                local obj = descendants[i]
+                if isTargetSearchObject(obj) then
+                    applyObjectESP(obj)
+                end
+                if i % 150 == 0 then
+                    task.wait()
+                end
+            end
+        end)
 
-		objectAddedConn = Workspace.DescendantAdded:Connect(function(obj)
-			if objectEspEnabled and isTargetSearchObject(obj) then
-				task.defer(applyObjectESP, obj)
-			end
-		end)
-	end
+        objectAddedConn = Workspace.DescendantAdded:Connect(function(obj)
+            if objectEspEnabled and isTargetSearchObject(obj) then
+                task.defer(applyObjectESP, obj)
+            end
+        end)
+    end
 })
 
 local mickeyHighlights = {}
@@ -521,57 +567,57 @@ local mickeyAddedConn = nil
 local mickeyEspEnabled = false
 
 local function clearMickeyESP()
-	mickeyEspEnabled = false
-	if mickeyAddedConn then
-		pcall(function() mickeyAddedConn:Disconnect() end)
-		mickeyAddedConn = nil
-	end
-	for target, hl in pairs(mickeyHighlights) do
-		pcall(function()
-			if hl and hl.Parent then
-				hl:Destroy()
-			end
-		end)
-		mickeyHighlights[target] = nil
-	end
+    mickeyEspEnabled = false
+    if mickeyAddedConn then
+        pcall(function() mickeyAddedConn:Disconnect() end)
+        mickeyAddedConn = nil
+    end
+    for target, hl in pairs(mickeyHighlights) do
+        pcall(function()
+            if hl and hl.Parent then
+                hl:Destroy()
+            end
+        end)
+        mickeyHighlights[target] = nil
+    end
 end
 
 local function createMickeyESP(obj)
-	if not mickeyEspEnabled or not obj or mickeyHighlights[obj] then return end
-	if obj.Name ~= "MickeyVisual" then return end
-	pcall(function()
-		local hl = Instance.new("Highlight")
-		hl.Name = "KazeMonsterESP"
-		hl.FillColor = Color3.fromRGB(255, 0, 0)
-		hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-		hl.FillTransparency = 0.5
-		hl.OutlineTransparency = 0
-		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		hl.Adornee = obj
-		hl.Parent = obj
-		mickeyHighlights[obj] = hl
-	end)
+    if not mickeyEspEnabled or not obj or mickeyHighlights[obj] then return end
+    if obj.Name ~= "MickeyVisual" then return end
+    pcall(function()
+        local hl = Instance.new("Highlight")
+        hl.Name = "KazeMonsterESP"
+        hl.FillColor = Color3.fromRGB(255, 0, 0)
+        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+        hl.FillTransparency = 0.5
+        hl.OutlineTransparency = 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Adornee = obj
+        hl.Parent = obj
+        mickeyHighlights[obj] = hl
+    end)
 end
 
 ESPSub:Toggle({
-	Title = "ESP Mickey",
-	Default = false,
-	Callback = function(state)
-		clearMickeyESP()
-		if not state then return end
-		mickeyEspEnabled = true
+    Title = "ESP Mickey",
+    Default = false,
+    Callback = function(state)
+        clearMickeyESP()
+        if not state then return end
+        mickeyEspEnabled = true
 
-		local existing = Workspace:FindFirstChild("MickeyVisual")
-		if existing then
-			createMickeyESP(existing)
-		end
+        local existing = Workspace:FindFirstChild("MickeyVisual")
+        if existing then
+            createMickeyESP(existing)
+        end
 
-		mickeyAddedConn = Workspace.ChildAdded:Connect(function(obj)
-			if mickeyEspEnabled and obj.Name == "MickeyVisual" then
-				task.defer(createMickeyESP, obj)
-			end
-		end)
-	end
+        mickeyAddedConn = Workspace.ChildAdded:Connect(function(obj)
+            if mickeyEspEnabled and obj.Name == "MickeyVisual" then
+                task.defer(createMickeyESP, obj)
+            end
+        end)
+    end
 })
 
 local autoFindKeyEnabled = false
@@ -579,195 +625,196 @@ local findKeyConn = nil
 local isFindingKeyStep = false
 
 local function findNearestSearchPrompt()
-	local hrp = getHrp()
-	if not hrp then return nil end
+    local hrp = getHrp()
+    if not hrp then return nil end
 
-	local targets = {
-		["CoalPit"] = true,
-		["PotatoSack"] = true,
-		["Bed"] = true,
-		["Barrel"] = true
-	}
+    local targets = {
+        ["CoalPit"] = true,
+        ["PotatoSack"] = true,
+        ["Bed"] = true,
+        ["Barrel"] = true
+    }
 
-	local nearestPrompt = nil
-	local shortestDist = math.huge
+    local nearestPrompt = nil
+    local shortestDist = math.huge
 
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("ProximityPrompt") and obj.Enabled and obj.Parent and obj.Parent:IsA("BasePart") then
-			local parentName = obj.Parent.Name
-			if targets[parentName] or (obj.Parent.Parent and targets[obj.Parent.Parent.Name]) then
-				local dist = (hrp.Position - obj.Parent.Position).Magnitude
-				if dist < shortestDist then
-					shortestDist = dist
-					nearestPrompt = obj
-				end
-			end
-		end
-	end
-	return nearestPrompt
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.Enabled and obj.Parent and obj.Parent:IsA("BasePart") then
+            local parentName = obj.Parent.Name
+            if targets[parentName] or (obj.Parent.Parent and targets[obj.Parent.Parent.Name]) then
+                local dist = (hrp.Position - obj.Parent.Position).Magnitude
+                if dist < shortestDist then
+                    shortestDist = dist
+                    nearestPrompt = obj
+                end
+            end
+        end
+    end
+    return nearestPrompt
 end
 
 MainSub:Toggle({
-	Title = "Auto Find Key",
-	Default = false,
-	Callback = function(state)
-		autoFindKeyEnabled = state
-		isFindingKeyStep = false
-		if findKeyConn then
-			pcall(function() findKeyConn:Disconnect() end)
-			findKeyConn = nil
-		end
-		if not autoFindKeyEnabled then
-			tpTo(CFrame.new(safePos))
-			return
-		end
+    Title = "Auto Find Key",
+    Default = false,
+    Callback = function(state)
+        autoFindKeyEnabled = state
+        isFindingKeyStep = false
+        if findKeyConn then
+            pcall(function() findKeyConn:Disconnect() end)
+            findKeyConn = nil
+        end
+        if not autoFindKeyEnabled then
+            safeTp(CFrame.new(safePos))
+            return
+        end
 
-		findKeyConn = RunService.Heartbeat:Connect(function()
-			if not autoFindKeyEnabled or isFindingKeyStep then return end
-			local currentHrp = getHrp()
-			if not currentHrp then return end
+        findKeyConn = RunService.Heartbeat:Connect(function()
+            if not autoFindKeyEnabled or isFindingKeyStep then return end
+            local currentHrp = getHrp()
+            if not currentHrp then return end
 
-			local targetPrompt = findNearestSearchPrompt()
-			if targetPrompt and targetPrompt.Parent then
-				isFindingKeyStep = true
-				task.spawn(function()
-					pcall(function()
-						local targetPart = targetPrompt.Parent
-						tpTo(targetPart.CFrame + Vector3.new(0, 3, 0))
-						task.wait(0.15)
-						if not autoFindKeyEnabled then return end
+            local targetPrompt = findNearestSearchPrompt()
+            if targetPrompt and targetPrompt.Parent then
+                isFindingKeyStep = true
+                task.spawn(function()
+                    pcall(function()
+                        local targetPart = targetPrompt.Parent
+                        safeTp(targetPart.CFrame + Vector3.new(0, 3, 0))
+                        randomDelay(0.2, 0.4)
+                        
+                        if not autoFindKeyEnabled then return end
 
-						if fireproximityprompt then
-							fireproximityprompt(targetPrompt)
-						else
-							targetPrompt:InputHoldBegin()
-							task.wait(targetPrompt.HoldDuration + 0.05)
-							targetPrompt:InputHoldEnd()
-						end
-						task.wait(0.2)
-					end)
-					isFindingKeyStep = false
-				end)
-			else
-				tpTo(CFrame.new(safePos))
-			end
-		end)
-	end
+                        if fireproximityprompt then
+                            fireproximityprompt(targetPrompt)
+                        else
+                            targetPrompt:InputHoldBegin()
+                            randomDelay(0.1, 0.2)
+                            targetPrompt:InputHoldEnd()
+                        end
+                        randomDelay(0.3, 0.5)
+                    end)
+                    isFindingKeyStep = false
+                end)
+            else
+                safeTp(CFrame.new(safePos))
+            end
+        end)
+    end
 })
 
 local function getPadlockLeverPrompt()
-	local boat = Workspace:FindFirstChild("Boat")
-	local padlocks = boat and boat:FindFirstChild("Padlocks")
-	local lever = padlocks and padlocks:FindFirstChild("Lever")
-	if not lever then
-		local model = padlocks and padlocks:FindFirstChild("Model")
-		lever = model and model:FindFirstChild("Lever")
-	end
-	if not lever then return nil, nil end
-	local prompt = lever:FindFirstChild("ProximityPrompt") or lever:FindFirstChildWhichIsA("ProximityPrompt", true)
-	return lever, prompt
+    local boat = Workspace:FindFirstChild("Boat")
+    local padlocks = boat and boat:FindFirstChild("Padlocks")
+    local lever = padlocks and padlocks:FindFirstChild("Lever")
+    if not lever then
+        local model = padlocks and padlocks:FindFirstChild("Model")
+        lever = model and model:FindFirstChild("Lever")
+    end
+    if not lever then return nil, nil end
+    local prompt = lever:FindFirstChild("ProximityPrompt") or lever:FindFirstChildWhichIsA("ProximityPrompt", true)
+    return lever, prompt
 end
 
 MainSub:Button({
-	Title = "Unlock Padlock",
-	Callback = function()
-		task.spawn(function()
-			tpTo(CFrame.new(0, 63, 609))
-			task.wait(0.25)
+    Title = "Unlock Padlock",
+    Callback = function()
+        task.spawn(function()
+            safeTp(jitterPosition(CFrame.new(0, 63, 609), 2))
+            randomDelay(0.3, 0.6)
 
-			pcall(function()
-				local _, prompt = getPadlockLeverPrompt()
-				if prompt then
-					prompt.Enabled = true
-					if fireproximityprompt then
-						fireproximityprompt(prompt)
-					end
-				end
-			end)
+            pcall(function()
+                local _, prompt = getPadlockLeverPrompt()
+                if prompt then
+                    prompt.Enabled = true
+                    if fireproximityprompt then
+                        fireproximityprompt(prompt)
+                    end
+                end
+            end)
 
-			task.wait(0.25)
-			tpTo(CFrame.new(safePos))
-		end)
-	end
+            randomDelay(0.3, 0.5)
+            safeTp(CFrame.new(safePos))
+        end)
+    end
 })
 
 MainSub:Button({
-	Title = "Stop Engine",
-	Callback = function()
-		task.spawn(function()
-			tpTo(CFrame.new(6, 35, 626))
-			task.wait(0.25)
+    Title = "Stop Engine",
+    Callback = function()
+        task.spawn(function()
+            safeTp(jitterPosition(CFrame.new(6, 35, 626), 2))
+            randomDelay(0.3, 0.6)
 
-			pcall(function()
-				local boat = Workspace:FindFirstChild("Boat")
-				local engineStop = boat and boat:FindFirstChild("EngineStop")
-				local prompt = engineStop and engineStop:FindFirstChildWhichIsA("ProximityPrompt", true)
-				if prompt then
-					prompt.Enabled = true
-					if fireproximityprompt then
-						fireproximityprompt(prompt)
-					end
-				end
-			end)
+            pcall(function()
+                local boat = Workspace:FindFirstChild("Boat")
+                local engineStop = boat and boat:FindFirstChild("EngineStop")
+                local prompt = engineStop and engineStop:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if prompt then
+                    prompt.Enabled = true
+                    if fireproximityprompt then
+                        fireproximityprompt(prompt)
+                    end
+                end
+            end)
 
-			task.wait(0.25)
-			tpTo(CFrame.new(safePos))
-		end)
-	end
+            randomDelay(0.3, 0.5)
+            safeTp(CFrame.new(safePos))
+        end)
+    end
 })
 
 MainSub:Button({
-	Title = "Lower the lifeboat",
-	Callback = function()
-		task.spawn(function()
-			tpTo(CFrame.new(0, 63, 609))
-			task.wait(0.5)
+    Title = "Lower the lifeboat",
+    Callback = function()
+        task.spawn(function()
+            safeTp(jitterPosition(CFrame.new(0, 63, 609), 2))
+            randomDelay(0.4, 0.8)
 
-			local lever, prompt = getPadlockLeverPrompt()
-			if lever and prompt then
-				local leverPos = getObjectPosition(lever)
-				if leverPos then
-					local maxDist = prompt.MaxActivationDistance
-					local origLOS = prompt.RequiresLineOfSight
-					local originalCamType = Camera.CameraType
-					local originalCamCFrame = Camera.CFrame
+            local lever, prompt = getPadlockLeverPrompt()
+            if lever and prompt then
+                local leverPos = getObjectPosition(lever)
+                if leverPos then
+                    local maxDist = prompt.MaxActivationDistance
+                    local origLOS = prompt.RequiresLineOfSight
+                    local originalCamType = Camera.CameraType
+                    local originalCamCFrame = Camera.CFrame
 
-					prompt.Enabled = true
-					prompt.MaxActivationDistance = 250
-					prompt.RequiresLineOfSight = false
+                    prompt.Enabled = true
+                    prompt.MaxActivationDistance = 250
+                    prompt.RequiresLineOfSight = false
 
-					Camera.CameraType = Enum.CameraType.Scriptable
-					Camera.CFrame = CFrame.new(Camera.CFrame.Position, leverPos)
+                    Camera.CameraType = Enum.CameraType.Scriptable
+                    Camera.CFrame = CFrame.new(Camera.CFrame.Position, leverPos)
 
-					tpTo(CFrame.new(leverPos))
-					task.wait(0.3)
+                    safeTp(jitterPosition(CFrame.new(leverPos), 1))
+                    randomDelay(0.3, 0.5)
 
-					pcall(function()
-						prompt:InputHoldBegin()
-					end)
-					task.wait(prompt.HoldDuration + 0.1)
-					pcall(function()
-						prompt:InputHoldEnd()
-					end)
+                    pcall(function()
+                        prompt:InputHoldBegin()
+                    end)
+                    randomDelay(0.1, 0.2)
+                    pcall(function()
+                        prompt:InputHoldEnd()
+                    end)
 
-					Camera.CameraType = originalCamType
-					Camera.CFrame = originalCamCFrame
-					prompt.MaxActivationDistance = maxDist
-					prompt.RequiresLineOfSight = origLOS
-				end
-			end
+                    Camera.CameraType = originalCamType
+                    Camera.CFrame = originalCamCFrame
+                    prompt.MaxActivationDistance = maxDist
+                    prompt.RequiresLineOfSight = origLOS
+                end
+            end
 
-			task.wait(0.25)
-			tpTo(CFrame.new(safePos))
-		end)
-	end
+            randomDelay(0.3, 0.5)
+            safeTp(CFrame.new(safePos))
+        end)
+    end
 })
 
 MainSub:Button({
-	Title = "Enter Lifeboat",
-	Callback = function()
-		task.spawn(function()
-			tpTo(lifeboatCFrame)
-		end)
-	end
+    Title = "Enter Lifeboat",
+    Callback = function()
+        task.spawn(function()
+            safeTp(lifeboatCFrame)
+        end)
+    end
 })
