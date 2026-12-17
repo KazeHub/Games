@@ -209,8 +209,7 @@ do
             if tpwalking then tpwalking:Disconnect() tpwalking = nil end
             if s then
                 tpwalking = RunService.Heartbeat:Connect(function(delta)
-                    local _, root = getMyParts()
-                    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                    local hum, root = getMyParts()
                     if not (root and hum) then return end
                     if hum.MoveDirection.Magnitude > 0 then
                         root.CFrame = root.CFrame + (hum.MoveDirection * TPSpeed * delta * 10)
@@ -313,26 +312,45 @@ do
     Main:Slider({ Title = "Jump Boost", Min = 50, Max = 300, Default = 50, Callback = function(v) jumpBoostValue = v if jumpBoostEnabled then applyJumpBoost() end end })
     Main:Toggle({ Title = "Jump Boost", Default = false, Callback = function(state) jumpBoostEnabled = state applyJumpBoost() end })
 
+    local function tryJump()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end) end
+    end
+
     local function doInfJump()
         if not infJumpEnabled then return end
         local now = tick()
         if now - lastInfJump < 0.15 then return end
-        lastInfJump = now
         local char = LocalPlayer.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+        if hum and hum:GetState() == Enum.HumanoidStateType.Freefall and UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+            lastInfJump = now
+            tryJump()
+        end
     end
+
     Main:Toggle({
         Title = "Infinite Jump", Default = false,
         Callback = function(state)
             infJumpEnabled = state
             if jumpConn then jumpConn:Disconnect() jumpConn = nil end
             if jumpConn2 then jumpConn2:Disconnect() jumpConn2 = nil end
+            lastInfJump = 0
             if infJumpEnabled then
-                jumpConn = UserInputService.JumpRequest:Connect(doInfJump)
+                jumpConn = RunService.Heartbeat:Connect(doInfJump)
                 jumpConn2 = UserInputService.InputBegan:Connect(function(input, processed)
                     if processed then return end
-                    if input.KeyCode == Enum.KeyCode.Space then doInfJump() end
+                    if input.KeyCode == Enum.KeyCode.Space then
+                        local now = tick()
+                        if now - lastInfJump < 0.15 then return end
+                        local char = LocalPlayer.Character
+                        local hum = char and char:FindFirstChildOfClass("Humanoid")
+                        if hum and hum:GetState() ~= Enum.HumanoidStateType.Freefall then
+                            lastInfJump = now
+                            tryJump()
+                        end
+                    end
                 end)
             end
         end
@@ -341,530 +359,786 @@ do
     Main:Keybind({ Title = "Hide & Open", Default = Enum.KeyCode.Q, Callback = function() Window:Toggle() end })
 end
 
-do
-    local GameTab = Window:CreateTab({ Title = "Game", Icon = "gamepad-2" })
-    local GameFPS = GameTab:CreateSubTab({ Title = "FPS Boost", Icon = "zap", Default = true })
-    local Terrain = Workspace:FindFirstChildOfClass("Terrain")
-    local lowGfxEnabled = false
-    local lowGfxConns = {}
-    local lowGfxHb = nil
-    local lastQueue = 0
-    local queue = {}
-    local queueHead = 1
-    local queueTail = 0
-    local queued = setmetatable({}, { __mode = "k" })
-    local savedLighting = {}
-    local savedTerrain = {}
-    local savedObjects = setmetatable({}, { __mode = "k" })
-    local savedSky = {}
-    local function safeSet(obj, prop, value) pcall(function() obj[prop] = value end) end
-    local function applyLowGfxToObj(obj)
-        if savedObjects[obj] or savedSky[obj] then return end
-        if obj:IsA("BasePart") and not obj:IsA("Terrain") then
-            local props = {}
-            if obj.CastShadow then props.CastShadow = true obj.CastShadow = false end
-            if obj.Material ~= Enum.Material.SmoothPlastic then props.Material = obj.Material obj.Material = Enum.Material.SmoothPlastic end
-            if next(props) then savedObjects[obj] = props end
-        elseif obj:IsA("Decal") or obj:IsA("Texture") then
-            if obj.Transparency < 1 then savedObjects[obj] = { Transparency = obj.Transparency } obj.Transparency = 1 end
-        elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") or obj:IsA("Beam") or obj:IsA("PostEffect") then
-            if obj.Enabled then savedObjects[obj] = { Enabled = true } obj.Enabled = false end
-        elseif obj:IsA("Atmosphere") or obj:IsA("Sky") then
-            savedSky[obj] = obj.Parent
-            obj.Parent = nil
-        end
+local GameTab = Window:CreateTab({ Title = "Game", Icon = "gamepad-2" })
+local GameFPS = GameTab:CreateSubTab({ Title = "FPS Boost", Icon = "zap", Default = true })
+local Terrain = Workspace:FindFirstChildOfClass("Terrain")
+local lowGfxEnabled = false
+local lowGfxConns = {}
+local lowGfxHb = nil
+local lastQueue = 0
+local queue = {}
+local queueHead = 1
+local queueTail = 0
+local queued = setmetatable({}, { __mode = "k" })
+local savedLighting = {}
+local savedTerrain = {}
+local savedObjects = setmetatable({}, { __mode = "k" })
+local savedSky = {}
+local function safeSet(obj, prop, value) pcall(function() obj[prop] = value end) end
+local function applyLowGfxToObj(obj)
+    if savedObjects[obj] or savedSky[obj] then return end
+    if obj:IsA("BasePart") and not obj:IsA("Terrain") then
+        local props = {}
+        if obj.CastShadow then props.CastShadow = true obj.CastShadow = false end
+        if obj.Material ~= Enum.Material.SmoothPlastic then props.Material = obj.Material obj.Material = Enum.Material.SmoothPlastic end
+        if next(props) then savedObjects[obj] = props end
+    elseif obj:IsA("Decal") or obj:IsA("Texture") then
+        if obj.Transparency < 1 then savedObjects[obj] = { Transparency = obj.Transparency } obj.Transparency = 1 end
+    elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") or obj:IsA("Beam") or obj:IsA("PostEffect") then
+        if obj.Enabled then savedObjects[obj] = { Enabled = true } obj.Enabled = false end
+    elseif obj:IsA("Atmosphere") or obj:IsA("Sky") then
+        savedSky[obj] = obj.Parent
+        obj.Parent = nil
     end
-    local function enqueue(obj)
-        if queued[obj] or savedObjects[obj] or savedSky[obj] then return end
-        queued[obj] = true
-        queueTail += 1
-        queue[queueTail] = obj
-    end
-    local function restoreLowGfx()
-        local objs, sky = savedObjects, savedSky
-        savedObjects = setmetatable({}, { __mode = "k" })
-        savedSky = {}
-        local n = 0
-        for obj, props in pairs(objs) do
-            for prop, value in pairs(props) do safeSet(obj, prop, value) end
-            n += 1
-            if n % 500 == 0 then task.wait() end
-        end
-        for obj, parent in pairs(sky) do safeSet(obj, "Parent", parent) end
-    end
-    local function applyTerrain(low)
-        if not Terrain then return end
-        if low then
-            savedTerrain = {
-                WaterWaveSize = Terrain.WaterWaveSize, WaterWaveSpeed = Terrain.WaterWaveSpeed,
-                WaterReflectance = Terrain.WaterReflectance, WaterTransparency = Terrain.WaterTransparency
-            }
-            safeSet(Terrain, "WaterWaveSize", 0) safeSet(Terrain, "WaterWaveSpeed", 0)
-            safeSet(Terrain, "WaterReflectance", 0) safeSet(Terrain, "WaterTransparency", 1)
-            pcall(function() sethiddenproperty(Terrain, "Decoration", false) end)
-        else
-            for prop, value in pairs(savedTerrain) do safeSet(Terrain, prop, value) end
-            table.clear(savedTerrain)
-            pcall(function() sethiddenproperty(Terrain, "Decoration", true) end)
-        end
-    end
-    GameFPS:Toggle({
-        Title = "Low GFX", Default = false,
-        Callback = function(state)
-            lowGfxEnabled = state
-            for _, c in ipairs(lowGfxConns) do c:Disconnect() end
-            table.clear(lowGfxConns)
-            if lowGfxHb then lowGfxHb:Disconnect() lowGfxHb = nil end
-            queue = {} queueHead = 1 queueTail = 0
-            queued = setmetatable({}, { __mode = "k" })
-            if state then
-                savedLighting = {
-                    GlobalShadows = Lighting.GlobalShadows, Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
-                    FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart, GeographicLatitude = Lighting.GeographicLatitude,
-                    OutdoorAmbient = Lighting.OutdoorAmbient, ShadowSoftness = Lighting.ShadowSoftness
-                }
-                Lighting.GlobalShadows = false Lighting.Brightness = 0 Lighting.ClockTime = 14
-                Lighting.FogEnd = 100000 Lighting.FogStart = 0 Lighting.GeographicLatitude = 0
-                Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128) Lighting.ShadowSoftness = 0
-                applyTerrain(true)
-                lowGfxConns = { Workspace.DescendantAdded:Connect(enqueue), Lighting.DescendantAdded:Connect(enqueue) }
-                lowGfxHb = RunService.Heartbeat:Connect(function()
-                    if not lowGfxEnabled then return end
-                    local now = tick()
-                    if now - lastQueue < 0.1 then return end
-                    lastQueue = now
-                    local count = 0
-                    while queueHead <= queueTail and count < 300 do
-                        local obj = queue[queueHead]
-                        queue[queueHead] = nil
-                        queueHead += 1
-                        queued[obj] = nil
-                        if obj.Parent then applyLowGfxToObj(obj) end
-                        count += 1
-                    end
-                    if queueHead > queueTail then queue = {} queueHead = 1 queueTail = 0 end
-                end)
-                task.spawn(function()
-                    local descendants = Workspace:GetDescendants()
-                    for i = 1, #descendants do
-                        if not lowGfxEnabled then break end
-                        enqueue(descendants[i])
-                        if i % 2000 == 0 then task.wait() end
-                    end
-                    local lightDescendants = Lighting:GetDescendants()
-                    for i = 1, #lightDescendants do
-                        if not lowGfxEnabled then break end
-                        enqueue(lightDescendants[i])
-                    end
-                end)
-            else
-                for prop, value in pairs(savedLighting) do safeSet(Lighting, prop, value) end
-                table.clear(savedLighting)
-                applyTerrain(false)
-                task.spawn(restoreLowGfx)
-            end
-        end
-    })
-
-    local disableBloodEnabled = false
-    local bloodConn = nil
-    local savedBloodCache = nil
-    GameFPS:Toggle({
-        Title = "Disable Blood", Default = false,
-        Callback = function(state)
-            disableBloodEnabled = state
-            if bloodConn then bloodConn:Disconnect() bloodConn = nil end
-            if state then
-                local bloodCache = Workspace:FindFirstChild("BloodCache")
-                if bloodCache then savedBloodCache = bloodCache bloodCache.Parent = nil end
-                bloodConn = Workspace.DescendantAdded:Connect(function(obj)
-                    if not disableBloodEnabled then return end
-                    if obj.Name == "BloodCache" then obj.Parent = nil end
-                end)
-            else
-                if savedBloodCache then savedBloodCache.Parent = Workspace savedBloodCache = nil end
-            end
-        end
-    })
-
-    local disableBulletEnabled = false
-    local bulletConnection = nil
-    GameFPS:Toggle({
-        Title = "Disable Bullet", Default = false,
-        Callback = function(state)
-            disableBulletEnabled = state
-            if bulletConnection then bulletConnection:Disconnect() bulletConnection = nil end
-            if not disableBulletEnabled then return end
-            local camera = Workspace.CurrentCamera
-            if not camera then return end
-            for _, child in ipairs(camera:GetChildren()) do child:Destroy() end
-            bulletConnection = camera.ChildAdded:Connect(function(child)
-                if disableBulletEnabled then child:Destroy() end
-            end)
-        end
-    })
-
-    local GameMain = GameTab:CreateSubTab({ Title = "Main", Icon = "gamepad-2", Default = false })
-    local autoPickupEnabled = false
-    local pickupConnection = nil
-    local pickupDebounce = false
-    GameMain:Toggle({
-        Title = "Auto Pick Up Baby", Default = false,
-        Callback = function(state)
-            autoPickupEnabled = state
-            if pickupConnection then pickupConnection:Disconnect() pickupConnection = nil end
-            if not autoPickupEnabled then return end
-            pickupConnection = RunService.Heartbeat:Connect(function()
-                if not autoPickupEnabled or pickupDebounce then return end
-                local char = LocalPlayer.Character
-                if not char then return end
-                if char:FindFirstChild("Baby", true) then return end
-                for _, model in ipairs(Workspace:GetChildren()) do
-                    if model.Name == "BabyPickup" then
-                        local prompt = model:FindFirstChild("PickupPrompt", true)
-                        if prompt and prompt.Enabled then
-                            pickupDebounce = true
-                            pcall(function()
-                                if fireproximityprompt then fireproximityprompt(prompt)
-                                else prompt:InputHoldBegin() task.wait(prompt.HoldDuration + 0.05) prompt:InputHoldEnd() end
-                            end)
-                            task.wait(1)
-                            pickupDebounce = false
-                            break
-                        end
-                    end
-                end
-            end)
-        end
-    })
 end
-
-do
-    local CombatTab = Window:CreateTab({ Title = "Combat", Icon = "crosshair" })
-    local CombatWeapons = CombatTab:CreateSubTab({ Title = "Weapons", Icon = "sword", Default = true })
-    local HardcodedWhitelist = { ["Chota258"] = true, ["999jus999"] = true, ["Jus07tine29"] = true }
-
-    local function nearestCombatTarget(maxDist)
-        local _, myRoot = getMyParts()
-        if not myRoot then return nil end
-        local best, bestD = nil, maxDist
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer and not HardcodedWhitelist[plr.Name] then
-                local char = plr.Character
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                local root = char and char:FindFirstChild("HumanoidRootPart")
-                if hum and root and hum.Health > 0 then
-                    local d = (root.Position - myRoot.Position).Magnitude
-                    if d < bestD then best, bestD = root, d end
-                end
-            end
-        end
-        return best
+local function enqueue(obj)
+    if queued[obj] or savedObjects[obj] or savedSky[obj] then return end
+    queued[obj] = true
+    queueTail += 1
+    queue[queueTail] = obj
+end
+local function restoreLowGfx()
+    local objs, sky = savedObjects, savedSky
+    savedObjects = setmetatable({}, { __mode = "k" })
+    savedSky = {}
+    local n = 0
+    for obj, props in pairs(objs) do
+        for prop, value in pairs(props) do safeSet(obj, prop, value) end
+        n += 1
+        if n % 500 == 0 then task.wait() end
     end
-
-    local function createAutoSlashToggle(toolName, title)
-        local enabled = false
-        local hbConn, charConn, childAddedConn, childRemovedConn = nil, nil, nil, nil
-        local equippedTool = nil
-        local lastSlash = 0
-        local function trackCharacter(char)
-            equippedTool = char:FindFirstChild(toolName)
-            if childAddedConn then childAddedConn:Disconnect() end
-            if childRemovedConn then childRemovedConn:Disconnect() end
-            childAddedConn = char.ChildAdded:Connect(function(c) if c.Name == toolName then equippedTool = c end end)
-            childRemovedConn = char.ChildRemoved:Connect(function(c) if c.Name == toolName and equippedTool == c then equippedTool = nil end end)
-        end
-        local function cleanup()
-            if hbConn then hbConn:Disconnect() end
-            if charConn then charConn:Disconnect() end
-            if childAddedConn then childAddedConn:Disconnect() end
-            if childRemovedConn then childRemovedConn:Disconnect() end
-            equippedTool = nil
-        end
-        CombatWeapons:Toggle({
-            Title = title, Default = false,
-            Callback = function(state)
-                enabled = state
-                cleanup()
-                if not enabled then return end
-                charConn = LocalPlayer.CharacterAdded:Connect(trackCharacter)
-                if LocalPlayer.Character then trackCharacter(LocalPlayer.Character) end
-                hbConn = RunService.Heartbeat:Connect(function()
-                    if not enabled or not equippedTool then return end
-                    local now = tick()
-                    if now - lastSlash < 0.15 then return end
-                    lastSlash = now
-                    if toolName == "Slap" then
-                        local _, root = getMyParts()
-                        local target = nearestCombatTarget(30)
-                        if root and target then
-                            local behind = (target.CFrame * CFrame.new(0, 0, 3)).Position
-                            if (root.Position - behind).Magnitude > 4 then
-                                root.AssemblyLinearVelocity = Vector3.zero
-                                root.AssemblyAngularVelocity = Vector3.zero
-                                root.CFrame = CFrame.lookAt(behind, target.Position)
-                            end
-                        end
-                    end
-                    pcall(function() equippedTool:Activate() end)
-                end)
-            end
-        })
+    for obj, parent in pairs(sky) do safeSet(obj, "Parent", parent) end
+end
+local function applyTerrain(low)
+    if not Terrain then return end
+    if low then
+        savedTerrain = {
+            WaterWaveSize = Terrain.WaterWaveSize, WaterWaveSpeed = Terrain.WaterWaveSpeed,
+            WaterReflectance = Terrain.WaterReflectance, WaterTransparency = Terrain.WaterTransparency
+        }
+        safeSet(Terrain, "WaterWaveSize", 0) safeSet(Terrain, "WaterWaveSpeed", 0)
+        safeSet(Terrain, "WaterReflectance", 0) safeSet(Terrain, "WaterTransparency", 1)
+        pcall(function() sethiddenproperty(Terrain, "Decoration", false) end)
+    else
+        for prop, value in pairs(savedTerrain) do safeSet(Terrain, prop, value) end
+        table.clear(savedTerrain)
+        pcall(function() sethiddenproperty(Terrain, "Decoration", true) end)
     end
-    createAutoSlashToggle("Fork", "Auto Attack (Fork)")
-    createAutoSlashToggle("Knife", "Auto Attack (Knife)")
-    createAutoSlashToggle("Slap", "Auto Attack (Punch)")
-
-    local CombatGun = CombatTab:CreateSubTab({ Title = "Gun", Icon = "crosshair", Default = false })
-    local currentRange = 0
-    local SafePlayers = {}
-    CombatGun:Slider({ Title = "Combat Range", Min = 0, Max = 1000, Default = 0, Callback = function(v) currentRange = v end })
-    CombatGun:BoxDropdown({
-        Title = "Whitelisted (Safe from Aura)", SearchBar = true, PlayerList = true, Multi = true,
-        Callback = function(list)
-            local set = {}
-            if type(list) == "table" then for _, name in ipairs(list) do set[name] = true end end
-            SafePlayers = set
-        end
-    })
-    local rs = ReplicatedStorage
-    local weaponFired = rs:FindFirstChild("Local") and rs.Local:FindFirstChild("GunSystem") and rs.Local.GunSystem:FindFirstChild("Network") and rs.Local.GunSystem.Network:FindFirstChild("WeaponFired")
-    local weaponHit = rs:FindFirstChild("Local") and rs.Local:FindFirstChild("GunSystem") and rs.Local.GunSystem:FindFirstChild("Network") and rs.Local.GunSystem.Network:FindFirstChild("WeaponHit")
-    local auraKillActive = false
-    local auraKillConn = nil
-    local lastAuraKill = 0
-    CombatGun:Toggle({
-        Title = "Aura Kill", Default = false,
-        Callback = function(state)
-            auraKillActive = state
-            if auraKillConn then auraKillConn:Disconnect() auraKillConn = nil end
-            if not auraKillActive or not weaponFired or not weaponHit then return end
-            auraKillConn = RunService.Heartbeat:Connect(function()
-                if not auraKillActive then return end
+end
+GameFPS:Toggle({
+    Title = "Low GFX", Default = false,
+    Callback = function(state)
+        lowGfxEnabled = state
+        for _, c in ipairs(lowGfxConns) do c:Disconnect() end
+        table.clear(lowGfxConns)
+        if lowGfxHb then lowGfxHb:Disconnect() lowGfxHb = nil end
+        queue = {} queueHead = 1 queueTail = 0
+        queued = setmetatable({}, { __mode = "k" })
+        if state then
+            savedLighting = {
+                GlobalShadows = Lighting.GlobalShadows, Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
+                FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart, GeographicLatitude = Lighting.GeographicLatitude,
+                OutdoorAmbient = Lighting.OutdoorAmbient, ShadowSoftness = Lighting.ShadowSoftness
+            }
+            Lighting.GlobalShadows = false Lighting.Brightness = 0 Lighting.ClockTime = 14
+            Lighting.FogEnd = 100000 Lighting.FogStart = 0 Lighting.GeographicLatitude = 0
+            Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128) Lighting.ShadowSoftness = 0
+            applyTerrain(true)
+            lowGfxConns = { Workspace.DescendantAdded:Connect(enqueue), Lighting.DescendantAdded:Connect(enqueue) }
+            lowGfxHb = RunService.Heartbeat:Connect(function()
+                if not lowGfxEnabled then return end
                 local now = tick()
-                if now - lastAuraKill < 0.2 then return end
-                lastAuraKill = now
-                local char = LocalPlayer.Character
-                local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                if not hrp then return end
-                local myTeam = LocalPlayer.Team and LocalPlayer.Team.Name or "NoTeam"
-                local backpack = LocalPlayer:FindFirstChild("Backpack")
-                local weapon = char:FindFirstChildWhichIsA("Tool") or (backpack and backpack:FindFirstChild("MPS-5")) or (backpack and backpack:FindFirstChildWhichIsA("Tool"))
-                if not weapon then return end
-                local hrpPos = hrp.Position
-                local bestTarget, lowestHP, bestDist, bestTorso = nil, math.huge, 0, nil
-                for _, target in ipairs(Players:GetPlayers()) do
-                    if target ~= LocalPlayer and not SafePlayers[target.Name] and not HardcodedWhitelist[target.Name] then
-                        local targetTeam = target.Team and target.Team.Name or "NoTeam"
-                        local shouldTarget = (myTeam == "Player" and targetTeam == "Guard") or (myTeam == "Guard" and (targetTeam == "Player" or targetTeam == "Detective")) or (myTeam == "Detective" and targetTeam == "Guard")
-                        if shouldTarget then
-                            local tChar = target.Character
-                            if tChar then
-                                local tHrp = tChar:FindFirstChild("HumanoidRootPart")
-                                if tHrp then
-                                    local dist = (tHrp.Position - hrpPos).Magnitude
-                                    if dist <= currentRange then
-                                        local tHumanoid = tChar:FindFirstChildOfClass("Humanoid")
-                                        local tTorso = tChar:FindFirstChild("UpperTorso") or tChar:FindFirstChild("Torso")
-                                        if tHumanoid and tHumanoid.Health > 0 and tTorso and tHumanoid.Health < lowestHP then
-                                            lowestHP = tHumanoid.Health bestTarget = target bestDist = dist bestTorso = tTorso
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
+                if now - lastQueue < 0.1 then return end
+                lastQueue = now
+                local count = 0
+                while queueHead <= queueTail and count < 300 do
+                    local obj = queue[queueHead]
+                    queue[queueHead] = nil
+                    queueHead += 1
+                    queued[obj] = nil
+                    if obj.Parent then applyLowGfxToObj(obj) end
+                    count += 1
                 end
-                if bestTarget and bestTorso then
-                    local targetHrp = bestTarget.Character and bestTarget.Character:FindFirstChild("HumanoidRootPart")
-                    local targetHumanoid = bestTarget.Character and bestTarget.Character:FindFirstChildOfClass("Humanoid")
-                    if targetHrp and targetHumanoid then
+                if queueHead > queueTail then queue = {} queueHead = 1 queueTail = 0 end
+            end)
+            task.spawn(function()
+                local descendants = Workspace:GetDescendants()
+                for i = 1, #descendants do
+                    if not lowGfxEnabled then break end
+                    enqueue(descendants[i])
+                    if i % 2000 == 0 then task.wait() end
+                end
+                local lightDescendants = Lighting:GetDescendants()
+                for i = 1, #lightDescendants do
+                    if not lowGfxEnabled then break end
+                    enqueue(lightDescendants[i])
+                end
+            end)
+        else
+            for prop, value in pairs(savedLighting) do safeSet(Lighting, prop, value) end
+            table.clear(savedLighting)
+            applyTerrain(false)
+            task.spawn(restoreLowGfx)
+        end
+    end
+})
+
+local disableBloodEnabled = false
+local bloodConn = nil
+local savedBloodCache = nil
+GameFPS:Toggle({
+    Title = "Disable Blood", Default = false,
+    Callback = function(state)
+        disableBloodEnabled = state
+        if bloodConn then bloodConn:Disconnect() bloodConn = nil end
+        if state then
+            local bloodCache = Workspace:FindFirstChild("BloodCache")
+            if bloodCache then savedBloodCache = bloodCache bloodCache.Parent = nil end
+            bloodConn = Workspace.DescendantAdded:Connect(function(obj)
+                if not disableBloodEnabled then return end
+                if obj.Name == "BloodCache" then obj.Parent = nil end
+            end)
+        else
+            if savedBloodCache then savedBloodCache.Parent = Workspace savedBloodCache = nil end
+        end
+    end
+})
+
+local disableBulletEnabled = false
+local bulletConnection = nil
+GameFPS:Toggle({
+    Title = "Disable Bullet", Default = false,
+    Callback = function(state)
+        disableBulletEnabled = state
+        if bulletConnection then bulletConnection:Disconnect() bulletConnection = nil end
+        if not disableBulletEnabled then return end
+        local camera = Workspace.CurrentCamera
+        if not camera then return end
+        for _, child in ipairs(camera:GetChildren()) do child:Destroy() end
+        bulletConnection = camera.ChildAdded:Connect(function(child)
+            if disableBulletEnabled then child:Destroy() end
+        end)
+    end
+})
+
+local GameMain = GameTab:CreateSubTab({ Title = "Main", Icon = "gamepad-2", Default = false })
+local autoPickupEnabled = false
+local pickupConnection = nil
+local pickupDebounce = false
+GameMain:Toggle({
+    Title = "Auto Pick Up Baby", Default = false,
+    Callback = function(state)
+        autoPickupEnabled = state
+        if pickupConnection then pickupConnection:Disconnect() pickupConnection = nil end
+        if not autoPickupEnabled then return end
+        pickupConnection = RunService.Heartbeat:Connect(function()
+            if not autoPickupEnabled or pickupDebounce then return end
+            local char = LocalPlayer.Character
+            if not char then return end
+            if char:FindFirstChild("Baby", true) then return end
+            for _, model in ipairs(Workspace:GetChildren()) do
+                if model.Name == "BabyPickup" then
+                    local prompt = model:FindFirstChild("PickupPrompt", true)
+                    if prompt and prompt.Enabled then
+                        pickupDebounce = true
                         pcall(function()
-                            weaponFired:FireServer(weapon, { targetHrp.Position, Vector3.new(0, 0, -1), Vector2.new(0, 1) })
-                            weaponHit:FireServer(weapon, { p = bestTorso.Position, pid = 1, part = bestTorso, d = bestDist, maxDist = bestDist, h = targetHumanoid, m = Enum.Material.Plastic, n = Vector3.new(0, 1, 0), t = 0.42, sid = 1 })
+                            if fireproximityprompt then fireproximityprompt(prompt)
+                            else prompt:InputHoldBegin() task.wait(prompt.HoldDuration + 0.05) prompt:InputHoldEnd() end
                         end)
+                        task.wait(1)
+                        pickupDebounce = false
+                        break
                     end
                 end
-            end)
-        end
-    })
-
-    CombatGun:Section("Guns")
-    local Shared = rs:WaitForChild("Shared", 5)
-    local WeaponsFolder = Shared and Shared:WaitForChild("Weapons", 5)
-    local SelectedWeapon = nil
-    local ClonedWeapons = setmetatable({}, { __mode = "k" })
-    local function GetWeaponOptions()
-        local options = {}
-        if WeaponsFolder then
-            for _, tool in ipairs(WeaponsFolder:GetChildren()) do
-                if tool:IsA("Tool") then table.insert(options, { Text = tool.Name, Tool = tool }) end
             end
-        end
-        return options
+        end)
     end
-    CombatGun:BoxDropdown({
-        Title = "Select Weapon", SearchBar = true, Options = GetWeaponOptions(), Default = "Select Weapon",
-        Callback = function(selected) SelectedWeapon = selected end
-    })
-    CombatGun:Button({
-        Title = "Take Gun",
-        Callback = function()
-            if not SelectedWeapon or SelectedWeapon == "Select Weapon" then return end
-            task.spawn(function()
-                local weapon = WeaponsFolder and WeaponsFolder:FindFirstChild(SelectedWeapon)
-                if weapon and weapon:IsA("Tool") then
-                    local backpack = LocalPlayer:FindFirstChild("Backpack")
-                    if backpack then
-                        local clonedWeapon = weapon:Clone()
-                        ClonedWeapons[clonedWeapon] = true
-                        clonedWeapon.Parent = backpack
-                    end
-                end
-            end)
-        end
-    })
-    CombatGun:Button({
-        Title = "Delete Equipped Gun",
-        Callback = function()
-            task.spawn(function()
-                local char = LocalPlayer.Character
-                if not char then return end
-                for _, tool in ipairs(char:GetChildren()) do
-                    if tool:IsA("Tool") and ClonedWeapons[tool] then
-                        tool:Destroy()
-                        ClonedWeapons[tool] = nil
-                    end
-                end
-            end)
-        end
-    })
+})
 
-    local CombatHitbox = CombatTab:CreateSubTab({ Title = "Hitbox", Icon = "box", Default = false })
-    local HitboxConfig = {
-        Names = {}, Size = 10, SelectedPlayer = false,
-        Player = false, Guard = false, Detective = false, Frontman = false, BabyCarrier = false, Glassmaker = false,
-        Color = Color3.fromRGB(0, 100, 255), Transparency = 0.9
-    }
-    local OriginalProperties = setmetatable({}, { __mode = "k" })
-    local lastUpdate = 0
-    local hbConn = nil
-    local function HitboxRestore(root)
-        local original = OriginalProperties[root]
-        if not original then return end
-        if root.Parent then
-            root.Size = original.Size root.Transparency = original.Transparency
-            root.Color = original.Color root.Material = original.Material root.CanCollide = original.CanCollide
+local babyEspEnabled = false
+local babyEspConns = {}
+local babyHighlights = {}
+
+local function addBabyEsp(model)
+    if not model or babyHighlights[model] then return end
+    local part = model:FindFirstChildWhichIsA("BasePart", true)
+    if not part then
+        local conn
+        conn = model.DescendantAdded:Connect(function(child)
+            if child:IsA("BasePart") then
+                conn:Disconnect()
+                addBabyEsp(model)
+            end
+        end)
+        task.delay(3, function()
+            if conn then conn:Disconnect() end
+        end)
+        return
+    end
+    local hl = Instance.new("Highlight")
+    hl.Name = "BabyESP_HL"
+    hl.FillColor = Color3.fromRGB(0, 191, 255)
+    hl.OutlineColor = Color3.fromRGB(0, 191, 255)
+    hl.FillTransparency = 0.5
+    hl.OutlineTransparency = 0
+    hl.Adornee = model
+    hl.Parent = model
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "BabyESP_BB"
+    bb.Size = UDim2.new(0, 60, 0, 20)
+    bb.StudsOffset = Vector3.new(0, 3, 0)
+    bb.AlwaysOnTop = true
+    bb.Adornee = part
+    bb.Parent = model
+    local tl = Instance.new("TextLabel")
+    tl.Size = UDim2.fromScale(1, 1)
+    tl.BackgroundTransparency = 1
+    tl.Text = "Baby"
+    tl.TextColor3 = Color3.fromRGB(0, 191, 255)
+    tl.TextStrokeTransparency = 1
+    tl.TextScaled = false
+    tl.TextSize = 13
+    tl.Font = Enum.Font.GothamBold
+    tl.Parent = bb
+    babyHighlights[model] = { hl, bb }
+end
+
+local function removeBabyEsp(model)
+    local data = babyHighlights[model]
+    if not data then return end
+    for _, inst in ipairs(data) do
+        pcall(function() inst:Destroy() end)
+    end
+    babyHighlights[model] = nil
+end
+
+GameMain:Toggle({
+    Title = "ESP Baby Pickup",
+    Default = false,
+    Callback = function(state)
+        babyEspEnabled = state
+        for _, c in ipairs(babyEspConns) do c:Disconnect() end
+        table.clear(babyEspConns)
+        if state then
+            for _, m in ipairs(Workspace:GetChildren()) do
+                if m.Name == "BabyPickup" then addBabyEsp(m) end
+            end
+            babyEspConns[#babyEspConns + 1] = Workspace.ChildAdded:Connect(function(child)
+                if not babyEspEnabled then return end
+                if child.Name == "BabyPickup" then addBabyEsp(child) end
+            end)
+        else
+            for model in pairs(babyHighlights) do
+                removeBabyEsp(model)
+            end
+            table.clear(babyHighlights)
         end
-        OriginalProperties[root] = nil
     end
-    local function HitboxRestoreAll() for root in pairs(OriginalProperties) do HitboxRestore(root) end end
-    local function ComputeType(player, character)
-        local teamName = player.Team and player.Team.Name or "NoTeam"
-        if character:FindFirstChild("BabyBack", true) then return "BabyCarrier" end
-        if player:GetAttribute("IsFrontman") or teamName == "Frontman" then return "Frontman" end
-        if character:FindFirstChild("Glassmaker", true) then return "Glassmaker" end
-        if teamName == "Guard" then return "Guard" end
-        if teamName == "Detective" then return "Detective" end
-        if teamName == "Player" then return "Player" end
+})
+
+local GameTarget = GameTab:CreateSubTab({ Title = "Target", Icon = "crosshair", Default = false })
+
+GameTarget:Section("Teleport")
+local tpSelected = nil
+
+GameTarget:BoxDropdown({
+    Title = "Select Player",
+    SearchBar = true,
+    PlayerList = true,
+    IncludeSelf = false,
+    Callback = function(name)
+        if typeof(name) == "table" then tpSelected = name[1] else tpSelected = name end
     end
-    local function UpdateHitbox(player)
-        if HardcodedWhitelist[player.Name] then
-            local char = player.Character
-            local root = char and char:FindFirstChild("HumanoidRootPart")
-            if root then HitboxRestore(root) end
-            return
-        end
-        local character = player.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if not root or not humanoid then return end
-        if humanoid.Health <= 0 then HitboxRestore(root) return end
-        local hitboxType = ComputeType(player, character)
-        local isSelected = HitboxConfig.SelectedPlayer and (HitboxConfig.Names[player.Name] or HitboxConfig.Names[player.DisplayName] or HitboxConfig.Names[tostring(player.UserId)])
-        local categoryEnabled = hitboxType and HitboxConfig[hitboxType]
-        if not (isSelected or categoryEnabled) then HitboxRestore(root) return end
-        if not OriginalProperties[root] then
-            OriginalProperties[root] = {
-                Size = root.Size, Transparency = root.Transparency, Color = root.Color, Material = root.Material, CanCollide = root.CanCollide
-            }
-        end
-        local targetSize = Vector3.new(HitboxConfig.Size, HitboxConfig.Size, HitboxConfig.Size)
-        if root.Size ~= targetSize then root.Size = targetSize end
-        root.Transparency = HitboxConfig.Transparency
-        root.Color = HitboxConfig.Color
-        root.Material = Enum.Material.Neon
-        if root.CanCollide then root.CanCollide = false end
+})
+
+GameTarget:Button({
+    Title = "Teleport",
+    Callback = function()
+        task.spawn(function()
+            pcall(function()
+                local target = tpSelected and Players:FindFirstChild(tostring(tpSelected))
+                local targetRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+                if not targetRoot then return end
+                local char = LocalPlayer.Character
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                if not root then return end
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                if hum then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+                root.CFrame = targetRoot.CFrame * CFrame.new(0, 0, 3)
+            end)
+        end)
     end
-    local function IsAnyActive()
-        return HitboxConfig.SelectedPlayer or HitboxConfig.Player or HitboxConfig.Guard or HitboxConfig.Detective or HitboxConfig.Frontman or HitboxConfig.BabyCarrier or HitboxConfig.Glassmaker
+})
+
+GameTarget:Section("View")
+local viewSelected = nil
+local viewOrigSubject = nil
+local viewConn = nil
+
+GameTarget:BoxDropdown({
+    Title = "Select Player",
+    SearchBar = true,
+    PlayerList = true,
+    IncludeSelf = false,
+    Callback = function(name)
+        if typeof(name) == "table" then viewSelected = name[1] else viewSelected = name end
     end
-    local function EnsureHeartbeat()
-        if IsAnyActive() then
-            if hbConn then return end
-            hbConn = RunService.Heartbeat:Connect(function()
-                local now = tick()
-                if now - lastUpdate < 0.3 then return end
-                lastUpdate = now
-                for _, player in ipairs(Players:GetPlayers()) do
-                    if player ~= LocalPlayer then UpdateHitbox(player) end
-                end
-                for root in pairs(OriginalProperties) do
-                    if not root.Parent then OriginalProperties[root] = nil end
+})
+
+GameTarget:Toggle({
+    Title = "View Player",
+    Default = false,
+    Callback = function(state)
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        if viewConn then viewConn:Disconnect() viewConn = nil end
+        if state then
+            viewOrigSubject = cam.CameraSubject
+            viewConn = RunService.Heartbeat:Connect(function()
+                local target = viewSelected and Players:FindFirstChild(tostring(viewSelected))
+                local hum = target and target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+                if hum then
+                    cam.CameraSubject = hum
+                    cam.CameraType = Enum.CameraType.Custom
                 end
             end)
         else
-            if hbConn then hbConn:Disconnect() hbConn = nil end
-            HitboxRestoreAll()
+            cam.CameraSubject = viewOrigSubject or LocalPlayer.Character
+            viewOrigSubject = nil
         end
     end
-    local HitboxSettings = CombatHitbox:SectionUI({ Title = "Hitbox Settings", Open = false })
-    HitboxSettings:ColorPicker({ Title = "Hitbox Color", Default = HitboxConfig.Color, Callback = function(color) HitboxConfig.Color = color end })
-    HitboxSettings:Slider({ Title = "Hitbox Transparency", Min = 0, Max = 1, Default = HitboxConfig.Transparency, Callback = function(value) HitboxConfig.Transparency = value end })
-    CombatHitbox:BoxDropdown({
-        Title = "Select Players for Hitbox", SearchBar = true, PlayerList = true, Multi = true,
-        Callback = function(list)
-            local set = {}
-            if type(list) == "table" then
-                for _, entry in ipairs(list) do
-                    if typeof(entry) == "Instance" and entry:IsA("Player") then
-                        set[entry.Name] = true
-                    else
-                        set[tostring(entry)] = true
+})
+
+GameTarget:Section("Follow")
+local followSelected = nil
+local followConn = nil
+local followTarget = nil
+local followLastScan = 0
+local followLastJump = 0
+
+GameTarget:BoxDropdown({
+    Title = "Select Player",
+    SearchBar = true,
+    PlayerList = true,
+    IncludeSelf = false,
+    Callback = function(name)
+        if typeof(name) == "table" then followSelected = name[1] else followSelected = name end
+        followTarget = nil
+    end
+})
+
+local function resolveFollowTarget()
+    if not followSelected then return nil end
+    local plr = Players:FindFirstChild(tostring(followSelected))
+    if not plr then return nil end
+    local char = plr.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if hum and root and hum.Health > 0 then return plr end
+    return nil
+end
+
+GameTarget:Toggle({
+    Title = "Follow Player",
+    Default = false,
+    Callback = function(state)
+        if followConn then followConn:Disconnect() followConn = nil end
+        followTarget = nil
+        followLastScan = 0
+        followLastJump = 0
+        if not state then return end
+        followConn = RunService.Heartbeat:Connect(function(dt)
+            local hum, root = getMyParts()
+            if not (hum and root) then return end
+            if root.Anchored then root.Anchored = false end
+            local now = tick()
+            local targetRoot = followTarget and followTarget.Character
+                and followTarget.Character:FindFirstChild("HumanoidRootPart")
+            if not targetRoot then
+                followTarget = nil
+                if now - followLastScan >= 0.2 then
+                    followLastScan = now
+                    followTarget = resolveFollowTarget()
+                    if followTarget then
+                        targetRoot = followTarget.Character:FindFirstChild("HumanoidRootPart")
+                        followLastJump = 0
                     end
                 end
             end
-            HitboxConfig.Names = set
+            if not targetRoot then return end
+            local behind = (targetRoot.CFrame * CFrame.new(0, 0, 4)).Position
+            local goal = CFrame.lookAt(behind, targetRoot.Position)
+            local dist = (root.Position - behind).Magnitude
+            if dist > 60 then
+                if now - followLastJump >= 0.5 then
+                    followLastJump = now
+                    safeTeleport(goal)
+                end
+            else
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+                root.CFrame = root.CFrame:Lerp(goal, math.min(dt * 12, 1))
+            end
+        end)
+    end
+})
+
+local CombatTab = Window:CreateTab({ Title = "Combat", Icon = "crosshair" })
+local CombatWeapons = CombatTab:CreateSubTab({ Title = "Weapons", Icon = "sword", Default = true })
+local CombatGun = CombatTab:CreateSubTab({ Title = "Gun", Icon = "crosshair", Default = false })
+local CombatHitbox = CombatTab:CreateSubTab({ Title = "Hitbox", Icon = "box", Default = false })
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+
+-- ==========================================
+-- 1. WEAPONS (Auto Attack)
+-- ==========================================
+local function createAutoSlashToggle(toolName, title)
+    local enabled = false
+    local conn = nil
+    local lastSlash = 0
+    local delay = 0.15
+
+    CombatWeapons:Toggle({
+        Title = title,
+        Default = false,
+        Callback = function(state)
+            enabled = state
+            if conn then conn:Disconnect() conn = nil end
+
+            if enabled then
+                conn = RunService.Heartbeat:Connect(function()
+                    if not enabled then return end
+                    if tick() - lastSlash < delay then return end
+                    lastSlash = tick()
+
+                    local char = LocalPlayer.Character
+                    if not char then return end
+                    local tool = char:FindFirstChild(toolName)
+                    if tool then
+                        pcall(function() tool:Activate() end)
+                    end
+                end)
+            end
         end
     })
-    CombatHitbox:Toggle({ Title = "Hitbox Selected Player", Default = false, Callback = function(state) HitboxConfig.SelectedPlayer = state EnsureHeartbeat() end })
-    CombatHitbox:Slider({ Title = "Hitbox Size", Min = 10, Max = 1000, Default = 10, Callback = function(value) HitboxConfig.Size = math.clamp(value, 10, 1000) end })
-    local function AddHitboxToggle(title, key)
-        CombatHitbox:Toggle({ Title = title, Default = false, Callback = function(state) HitboxConfig[key] = state EnsureHeartbeat() end })
-    end
-    AddHitboxToggle("Hitbox Player", "Player")
-    AddHitboxToggle("Hitbox Guard", "Guard")
-    AddHitboxToggle("Hitbox Detective", "Detective")
-    AddHitboxToggle("Hitbox Frontman", "Frontman")
-    AddHitboxToggle("Hitbox Baby Carrier", "BabyCarrier")
-    AddHitboxToggle("Hitbox Glassmaker", "Glassmaker")
-    local function hookPlayer(plr)
-        plr.CharacterAdded:Connect(function(char)
-            task.wait(0.1)
-            if IsAnyActive() then UpdateHitbox(plr) end
-        end)
-        plr:GetPropertyChangedSignal("Team"):Connect(function()
-            if IsAnyActive() and plr.Character then UpdateHitbox(plr) end
-        end)
-    end
-    for _, plr in ipairs(Players:GetPlayers()) do if plr ~= LocalPlayer then hookPlayer(plr) end end
-    Players.PlayerAdded:Connect(function(plr) if plr ~= LocalPlayer then hookPlayer(plr) end end)
-    Players.PlayerRemoving:Connect(function(player)
-        local character = player.Character
-        local root = character and character:FindFirstChild("HumanoidRootPart")
-        if root then HitboxRestore(root) end
-    end)
 end
+
+createAutoSlashToggle("Fork", "Auto Attack (Fork)")
+createAutoSlashToggle("Knife", "Auto Attack (Knife)")
+createAutoSlashToggle("Slap", "Auto Attack (Punch)")
+
+-- ==========================================
+-- 2. GUN (Aura Kill & Take Gun)
+-- ==========================================
+local currentRange = 25
+CombatGun:Slider({
+    Title = "Combat Range", Min = 0, Max = 1000, Default = 25,
+    Callback = function(v) currentRange = v end
+})
+
+local HardcodedWhitelist = {
+    ["Chota258"] = true,
+    ["999jus999"] = true,
+    ["Jus07tine29"] = true
+}
+
+local SafePlayers = {}
+CombatGun:BoxDropdown({
+    Title = "Whitelisted (Safe from Aura)",
+    SearchBar = true, PlayerList = true, Multi = true,
+    Callback = function(list)
+        local set = {}
+        if type(list) == "table" then
+            for _, name in ipairs(list) do set[name] = true end
+        end
+        SafePlayers = set
+    end
+})
+
+local auraKillActive = false
+local auraKillConn = nil
+local lastAuraKill = 0 -- DITO ANG FIX PARA SA PING
+
+CombatGun:Toggle({
+    Title = "Aura Kill (Throttled)",
+    Default = false,
+    Callback = function(state)
+        auraKillActive = state
+        if auraKillConn then auraKillConn:Disconnect() auraKillConn = nil end
+        if not auraKillActive then return end
+
+        local weaponFired = ReplicatedStorage:FindFirstChild("Local") 
+            and ReplicatedStorage.Local:FindFirstChild("GunSystem") 
+            and ReplicatedStorage.Local.GunSystem:FindFirstChild("Network") 
+            and ReplicatedStorage.Local.GunSystem.Network:FindFirstChild("WeaponFired")
+            
+        local weaponHit = ReplicatedStorage:FindFirstChild("Local") 
+            and ReplicatedStorage.Local:FindFirstChild("GunSystem") 
+            and ReplicatedStorage.Local.GunSystem:FindFirstChild("Network") 
+            and ReplicatedStorage.Local.GunSystem.Network:FindFirstChild("WeaponHit")
+
+        auraKillConn = RunService.Heartbeat:Connect(function()
+            if not auraKillActive then return end
+            
+            -- FIX: 0.25 seconds cooldown. Hindi na mag-spam ng remote bawat frame.
+            if tick() - lastAuraKill < 0.25 then return end
+            lastAuraKill = tick()
+
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp or not weaponFired or not weaponHit then return end
+
+            local backpack = LocalPlayer:FindFirstChild("Backpack")
+            local weapon = char:FindFirstChildWhichIsA("Tool") 
+                        or (backpack and backpack:FindFirstChild("MPS-5")) 
+                        or (backpack and backpack:FindFirstChildWhichIsA("Tool"))
+
+            if not weapon then return end
+
+            for _, target in ipairs(Players:GetPlayers()) do
+                if target ~= LocalPlayer and target.Character 
+                   and not SafePlayers[target.Name] 
+                   and not HardcodedWhitelist[target.Name] then
+                    
+                    local tChar = target.Character
+                    local tHrp = tChar:FindFirstChild("HumanoidRootPart")
+                    local tHumanoid = tChar:FindFirstChildOfClass("Humanoid")
+                    local tTorso = tChar:FindFirstChild("UpperTorso") or tChar:FindFirstChild("Torso")
+                    
+                    if tHrp and tHumanoid and tHumanoid.Health > 0 and tTorso then
+                        local dist = (tHrp.Position - hrp.Position).Magnitude
+                        if dist <= currentRange then
+                            pcall(function()
+                                weaponFired:FireServer(weapon, {tHrp.Position, Vector3.new(0, 0, -1), Vector2.new(0, 1)})
+                                weaponHit:FireServer(weapon, {p = tTorso.Position, pid = 1, part = tTorso, d = dist, maxDist = dist, h = tHumanoid, m = Enum.Material.Plastic, n = Vector3.new(0, 1, 0), t = 0.42185773238282009, sid = 1})
+                            end)
+                        end
+                    end
+                end
+            end
+        end)
+    end
+})
+
+CombatGun:Section("Take Guns")
+local Shared = ReplicatedStorage:WaitForChild("Shared", 5)
+local WeaponsFolder = Shared and Shared:WaitForChild("Weapons", 5)
+local SelectedWeapon = nil
+local ClonedWeapons = setmetatable({}, {__mode = "k"})
+
+local function GetWeaponOptions()
+    local options = {}
+    if WeaponsFolder then
+        for _, tool in ipairs(WeaponsFolder:GetChildren()) do
+            if tool:IsA("Tool") then table.insert(options, { Text = tool.Name, Tool = tool }) end
+        end
+    end
+    return options
+end
+
+CombatGun:BoxDropdown({
+    Title = "Select Weapon", SearchBar = true, Options = GetWeaponOptions(), Default = "Select Weapon",
+    Callback = function(selected) SelectedWeapon = selected end
+})
+
+CombatGun:Button({
+    Title = "Take Gun",
+    Callback = function()
+        if not SelectedWeapon or SelectedWeapon == "Select Weapon" then return end
+        task.spawn(function()
+            local weapon = WeaponsFolder and WeaponsFolder:FindFirstChild(SelectedWeapon)
+            if weapon and weapon:IsA("Tool") then
+                local backpack = LocalPlayer:FindFirstChild("Backpack")
+                if backpack then
+                    local clonedWeapon = weapon:Clone()
+                    ClonedWeapons[clonedWeapon] = true
+                    clonedWeapon.Parent = backpack
+                end
+            end
+        end)
+    end
+})
+
+CombatGun:Button({
+    Title = "Delete Equipped Gun",
+    Callback = function()
+        task.spawn(function()
+            local char = LocalPlayer.Character
+            if not char then return end
+            for _, tool in ipairs(char:GetChildren()) do
+                if tool:IsA("Tool") and ClonedWeapons[tool] then
+                    tool:Destroy()
+                    ClonedWeapons[tool] = nil
+                end
+            end
+        end)
+    end
+})
+
+local HitboxConfig = {
+    Names = {}, Size = 10, SelectedPlayer = false, Player = false, 
+    Guard = false, Detective = false, Frontman = false, 
+    BabyCarrier = false, Glassmaker = false
+}
+
+local OriginalProperties = setmetatable({}, {__mode = "k"})
+local updateAccumulator = 0
+local hitboxConnection = nil
+
+local function ValidName(name)
+    if type(name) ~= "string" then return false end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Name == name then return true end
+    end
+    return false
+end
+
+local function HitboxRestore(root)
+    local original = OriginalProperties[root]
+    if not original then return end
+    if root.Parent then
+        root.Size = original.Size
+        root.Transparency = original.Transparency
+        root.Color = original.Color
+        root.Material = original.Material
+        root.CanCollide = original.CanCollide
+    end
+    OriginalProperties[root] = nil
+end
+
+local function HitboxRestoreAll()
+    for root in pairs(OriginalProperties) do HitboxRestore(root) end
+end
+
+local function GetHitboxType(player, character)
+    local teamName = player.Team and player.Team.Name or "NoTeam"
+    if character:FindFirstChild("BabyBack", true) then return "BabyCarrier" end
+    if player:GetAttribute("IsFrontman") or teamName == "Frontman" then return "Frontman" end
+    if character:FindFirstChild("Glassmaker", true) then return "Glassmaker" end
+    if teamName == "Guard" then return "Guard" end
+    if teamName == "Detective" then return "Detective" end
+    if teamName == "Player" then return "Player" end
+end
+
+local function UpdateHitbox(player)
+    if HardcodedWhitelist[player.Name] then
+        local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        if root then HitboxRestore(root) end
+        return
+    end
+
+    local character = player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    if not root or not humanoid or humanoid.Health <= 0 then
+        if root then HitboxRestore(root) end
+        return
+    end
+
+    local hitboxType = GetHitboxType(player, character)
+    local isSelected = HitboxConfig.SelectedPlayer and (HitboxConfig.Names[player.Name] or HitboxConfig.Names[player.UserId])
+    local categoryEnabled = hitboxType and HitboxConfig[hitboxType]
+
+    if not (isSelected or categoryEnabled) then
+        HitboxRestore(root)
+        return
+    end
+
+    if not OriginalProperties[root] then
+        OriginalProperties[root] = {
+            Size = root.Size, Transparency = root.Transparency, Color = root.Color, Material = root.Material, CanCollide = root.CanCollide
+        }
+    end
+
+    local targetSize = Vector3.new(HitboxConfig.Size, HitboxConfig.Size, HitboxConfig.Size)
+    if root.Size ~= targetSize then root.Size = targetSize end
+    if root.Transparency ~= 0.9 then root.Transparency = 0.9 end
+    if root.Color ~= Color3.fromRGB(0, 100, 255) then root.Color = Color3.fromRGB(0, 100, 255) end
+    if root.Material ~= Enum.Material.Neon then root.Material = Enum.Material.Neon end
+    if root.CanCollide then root.CanCollide = false end
+end
+
+hitboxConnection = RunService.Heartbeat:Connect(function(dt)
+    updateAccumulator += dt
+    if updateAccumulator < 0.2 then return end
+    updateAccumulator = 0
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then UpdateHitbox(player) end
+    end
+    for root in pairs(OriginalProperties) do
+        if not root.Parent then OriginalProperties[root] = nil end
+    end
+end)
+
+CombatHitbox:BoxDropdown({
+    Title = "Select Players for Hitbox", SearchBar = true, PlayerList = true, Multi = true,
+    Callback = function(list)
+        local set = {}
+        if type(list) == "table" then
+            for _, name in ipairs(list) do if ValidName(name) then set[name] = true end end
+        end
+        HitboxConfig.Names = set
+    end
+})
+
+CombatHitbox:Slider({
+    Title = "Hitbox Size", Min = 10, Max = 1000, Default = 10,
+    Callback = function(value) HitboxConfig.Size = math.clamp(value, 10, 1000) end
+})
+
+CombatHitbox:Toggle({
+    Title = "Hitbox Selected Player", Default = false,
+    Callback = function(state)
+        HitboxConfig.SelectedPlayer = state
+        if not state then
+            for root in pairs(OriginalProperties) do
+                local char = root.Parent
+                if char then
+                    local plr = Players:GetPlayerFromCharacter(char)
+                    if plr and HitboxConfig.Names[plr.Name] then HitboxRestore(root) end
+                end
+            end
+        end
+    end
+})
+
+local function AddHitboxToggle(title, key)
+    CombatHitbox:Toggle({
+        Title = title, Default = false,
+        Callback = function(state)
+            HitboxConfig[key] = state
+            if not state then
+                for root in pairs(OriginalProperties) do
+                    local char = root.Parent
+                    if char then
+                        local plr = Players:GetPlayerFromCharacter(char)
+                        if plr and GetHitboxType(plr, char) == key then HitboxRestore(root) end
+                    end
+                end
+            end
+        end
+    })
+end
+
+AddHitboxToggle("Hitbox Player", "Player")
+AddHitboxToggle("Hitbox Guard", "Guard")
+AddHitboxToggle("Hitbox Detective", "Detective")
+AddHitboxToggle("Hitbox Frontman", "Frontman")
+AddHitboxToggle("Hitbox Baby Carrier", "BabyCarrier")
+AddHitboxToggle("Hitbox Glassmaker", "Glassmaker")
+
+Players.PlayerRemoving:Connect(function(player)
+    local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if root then HitboxRestore(root) end
+end)
 
 do
     local ESPTab = Window:CreateTab({ Title = "ESP", Icon = "eye" })
@@ -1142,25 +1416,43 @@ do
         Title = "Safe Zone", Default = false,
         Callback = function(state)
             safeZoneEnabled = state
-            local _, root = getMyParts()
             if state then
+                local _, root = getMyParts()
                 local island = getIsland()
                 if not (root and island) then return end
                 safeZoneOrigin = root.CFrame
                 safeTeleport(island.CFrame * CFrame.new(0, 3, 0))
                 task.spawn(function()
                     task.wait(0.3)
-                    if safeZoneEnabled and root.Parent then
-                        root.AssemblyLinearVelocity = Vector3.zero
-                        root.Anchored = true
+                    local _, r = getMyParts()
+                    if safeZoneEnabled and r then
+                        r.AssemblyLinearVelocity = Vector3.zero
+                        r.Anchored = true
                     end
                 end)
             else
-                if root then root.Anchored = false end
+                local hum, root = getMyParts()
+                if root then
+                    root.Anchored = false
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end
+                if hum then
+                    hum.PlatformStand = false
+                    if hum.WalkSpeed == 0 then hum.WalkSpeed = 16 end
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
                 if safeZoneOrigin then safeTeleport(safeZoneOrigin) safeZoneOrigin = nil end
             end
         end
     })
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        if not safeZoneEnabled then
+            local r = char:FindFirstChild("HumanoidRootPart")
+            if r then r.Anchored = false end
+        end
+    end)
     local function aliveRoot(plr)
         if not plr.Team or plr.Team.Name ~= "Player" then return end
         local char = plr.Character
@@ -1691,16 +1983,18 @@ end
 
 do
     local PlayerGameHideSeek = PlayerGame:CreateSubTab({ Title = "Hide & Seek", Icon = "search", Default = false })
-    local HS_SAFE = CFrame.new(-805.61, 23.82, 310.84)
+
     local function getHS()
         local map = Workspace:FindFirstChild("Map")
         return map and map:FindFirstChild("HideNSeek")
     end
+
     local function getPickupsFolder()
         local hs = getHS()
         if not hs then return nil end
         return hs:FindFirstChild("Pickups") or hs:FindFirstChild("Pickups", true)
     end
+
     local function blueRoot(plr)
         local char = plr.Character
         if not char or not char:FindFirstChild("Vest_blue", true) then return end
@@ -1708,6 +2002,7 @@ do
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if hum and root and hum.Health > 0 then return root end
     end
+
     local function pickBlueTarget()
         local _, myRoot = getMyParts()
         if not myRoot then return nil end
@@ -1723,6 +2018,7 @@ do
         end
         return best
     end
+
     local function getKnife(hum)
         local char = hum.Parent
         local tool = char:FindFirstChild("Knife")
@@ -1734,11 +2030,13 @@ do
             return tool
         end
     end
+
     local autoKillBlueEnabled = false
     local killBlueConn = nil
     local killBlueOrigin = nil
     local killBlueTarget = nil
     local lastBlueScan, lastBlueSlash, lastBlueJump = 0, 0, 0
+
     PlayerGameHideSeek:Toggle({
         Title = "Auto Kill Blue Team", Default = false,
         Callback = function(state)
@@ -1794,23 +2092,26 @@ do
     local dropConn = nil
     local dropHb = nil
     local lastDropFire = 0
+    local dropCd = {}
+
     local function addDropPart(obj)
         if obj:IsA("BasePart") and obj:FindFirstChildWhichIsA("TouchTransmitter") then
             dropParts[obj] = true
         end
     end
+
     PlayerGameHideSeek:Toggle({
         Title = "Auto Collect Drops", Default = false,
         Callback = function(state)
             collectDropsEnabled = state
             if dropConn then dropConn:Disconnect() dropConn = nil end
             if dropHb then dropHb:Disconnect() dropHb = nil end
-            dropParts = {} dropFolder = nil
+            dropParts = {} dropFolder = nil dropCd = {}
             if not state then return end
             dropHb = RunService.Heartbeat:Connect(function()
                 if not collectDropsEnabled then return end
                 local now = tick()
-                if now - lastDropFire < 0.15 then return end
+                if now - lastDropFire < 0.25 then return end
                 lastDropFire = now
                 local _, root = getMyParts()
                 if not root then return end
@@ -1824,10 +2125,15 @@ do
                         dropConn = folder.DescendantAdded:Connect(addDropPart)
                     end
                 end
+                local fired = 0
                 for part in pairs(dropParts) do
+                    if fired >= 3 then break end
                     if not part.Parent then
                         dropParts[part] = nil
-                    else
+                        dropCd[part] = nil
+                    elseif now - (dropCd[part] or 0) > 1 then
+                        dropCd[part] = now
+                        fired += 1
                         pcall(function()
                             firetouchinterest(root, part, 0)
                             firetouchinterest(root, part, 1)
@@ -1839,37 +2145,97 @@ do
     })
 
     local hsSafeZoneEnabled = false
-local hsSafeOrigin = nil
+    local hsSafeOrigin = nil
 
-PlayerGameHideSeek:Toggle({
-    Title = "Safe Zone", Default = false,
-    Callback = function(state)
-        hsSafeZoneEnabled = state
-        local _, root = getMyParts()
-        if state then
-            local island = getIsland()
-            if not (root and island) then return end
-            hsSafeOrigin = root.CFrame
-            safeTeleport(island.CFrame * CFrame.new(0, 3, 0))
-            task.spawn(function()
-                task.wait(0.3)
-                if hsSafeZoneEnabled and root.Parent then
+    PlayerGameHideSeek:Toggle({
+        Title = "Safe Zone", Default = false,
+        Callback = function(state)
+            hsSafeZoneEnabled = state
+            if state then
+                local _, root = getMyParts()
+                local island = getIsland()
+                if not (root and island) then return end
+                hsSafeOrigin = root.CFrame
+                safeTeleport(island.CFrame * CFrame.new(0, 10, 0))
+                task.spawn(function()
+                    task.wait(0.3)
+                    local _, r = getMyParts()
+                    if hsSafeZoneEnabled and r then
+                        r.AssemblyLinearVelocity = Vector3.zero
+                        r.Anchored = true
+                    end
+                end)
+            else
+                local hum, root = getMyParts()
+                if root then
+                    root.Anchored = false
                     root.AssemblyLinearVelocity = Vector3.zero
-                    root.Anchored = true
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end
+                if hum then
+                    hum.PlatformStand = false
+                    if hum.WalkSpeed == 0 then hum.WalkSpeed = 16 end
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+                if hsSafeOrigin then safeTeleport(hsSafeOrigin) hsSafeOrigin = nil end
+            end
+        end
+    })
+
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        if not hsSafeZoneEnabled then
+            local r = char:FindFirstChild("HumanoidRootPart")
+            if r then r.Anchored = false end
+        end
+    end)
+
+    local autoEnterDoorEnabled = false
+    local doorTouchHb = nil
+    local lastDoorScan = 0
+    local doorCd = {}
+
+    PlayerGameHideSeek:Toggle({
+        Title = "Auto Enter Door (Blue)", Default = false,
+        Callback = function(state)
+            autoEnterDoorEnabled = state
+            if doorTouchHb then doorTouchHb:Disconnect() doorTouchHb = nil end
+            doorCd = {}
+            if not state then return end
+            doorTouchHb = RunService.Heartbeat:Connect(function()
+                if not autoEnterDoorEnabled then return end
+                local now = tick()
+                if now - lastDoorScan < 0.2 then return end
+                lastDoorScan = now
+                local _, root = getMyParts()
+                if not root then return end
+                local hs = getHS()
+                if not hs then return end
+                local elements = hs:FindFirstChild("Elements") or hs:FindFirstChild("Elements", true)
+                local doors = elements and elements:FindFirstChild("ExitDoors")
+                if not doors then return end
+                for _, obj in ipairs(doors:GetDescendants()) do
+                    if obj:IsA("TouchTransmitter") then
+                        local part = obj.Parent
+                        if part and part:IsA("BasePart") and now - (doorCd[part] or 0) > 0.5 then
+                            doorCd[part] = now
+                            pcall(function()
+                                firetouchinterest(root, part, 0)
+                                firetouchinterest(root, part, 1)
+                            end)
+                        end
+                    end
                 end
             end)
-        else
-            if root then root.Anchored = false end
-            if hsSafeOrigin then safeTeleport(hsSafeOrigin) hsSafeOrigin = nil end
         end
-    end
-})
+    })
 
     PlayerGameHideSeek:Section("Hitbox")
     local hsHitboxConfig = { Blue = false, Red = false, Size = 10 }
     local hsHitboxOriginals = setmetatable({}, { __mode = "k" })
     local hsHitboxHb = nil
     local lastHitboxUpdate = 0
+
     local function restoreHSHitbox(root)
         local original = hsHitboxOriginals[root]
         if not original then return end
@@ -1879,6 +2245,7 @@ PlayerGameHideSeek:Toggle({
         end
         hsHitboxOriginals[root] = nil
     end
+
     local function restoreHSHitboxType(team)
         local vest = team == "Blue" and "Vest_blue" or "Vest_red"
         for root in pairs(hsHitboxOriginals) do
@@ -1886,6 +2253,7 @@ PlayerGameHideSeek:Toggle({
             if char and char:FindFirstChild(vest, true) then restoreHSHitbox(root) end
         end
     end
+
     local function updateHSHitboxes()
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer then
@@ -1918,6 +2286,7 @@ PlayerGameHideSeek:Toggle({
             if not root.Parent then hsHitboxOriginals[root] = nil end
         end
     end
+
     local function setHSHitboxHb(active)
         if hsHitboxHb then hsHitboxHb:Disconnect() hsHitboxHb = nil end
         if not active then
@@ -1932,6 +2301,7 @@ PlayerGameHideSeek:Toggle({
             updateHSHitboxes()
         end)
     end
+
     PlayerGameHideSeek:Slider({ Title = "Team Hitbox Size", Min = 10, Max = 1000, Default = 10, Callback = function(value) hsHitboxConfig.Size = math.clamp(value, 10, 1000) end })
     PlayerGameHideSeek:Toggle({
         Title = "Hitbox Blue Team", Default = false,
@@ -1949,6 +2319,7 @@ PlayerGameHideSeek:Toggle({
             setHSHitboxHb(hsHitboxConfig.Blue or hsHitboxConfig.Red)
         end
     })
+
     Players.PlayerRemoving:Connect(function(plr)
         local char = plr.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -1960,17 +2331,20 @@ PlayerGameHideSeek:Toggle({
     local hsESPData = setmetatable({}, { __mode = "k" })
     local hsESPHb = nil
     local lastHSESP = 0
+
     local function clearHsESP(char)
         local data = hsESPData[char]
         if not data then return end
         data.Highlight:Destroy() data.Billboard:Destroy()
         hsESPData[char] = nil
     end
+
     local function teamOfHS(char)
         if char:FindFirstChild("Vest_blue", true) then return "Blue" end
         if char:FindFirstChild("Vest_red", true) then return "Red" end
         return nil
     end
+
     local function updateHsESP()
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer then
@@ -2017,6 +2391,7 @@ PlayerGameHideSeek:Toggle({
             if not char.Parent then hsESPData[char] = nil end
         end
     end
+
     local function setHsESPHb(active)
         if hsESPHb then hsESPHb:Disconnect() hsESPHb = nil end
         if not active then
@@ -2031,18 +2406,21 @@ PlayerGameHideSeek:Toggle({
             updateHsESP()
         end)
     end
+
     PlayerGameHideSeek:Toggle({ Title = "ESP Blue Team", Default = false, Callback = function(state) hsESPConfig.Blue = state setHsESPHb(hsESPConfig.Blue or hsESPConfig.Red) end })
     PlayerGameHideSeek:Toggle({ Title = "ESP Red Team", Default = false, Callback = function(state) hsESPConfig.Red = state setHsESPHb(hsESPConfig.Blue or hsESPConfig.Red) end })
 
     local hsDoorESPEnabled = false
     local hsDoorHighlights = setmetatable({}, { __mode = "k" })
     local hsDoorConn = nil
+
     local function getExitDoors()
         local hs = getHS()
         if not hs then return nil end
         local elements = hs:FindFirstChild("Elements") or hs:FindFirstChild("Elements", true)
         return elements and elements:FindFirstChild("ExitDoors")
     end
+
     local function applyDoorESP(model)
         if not model:IsA("Model") or hsDoorHighlights[model] then return end
         local hl = Instance.new("Highlight")
@@ -2053,6 +2431,7 @@ PlayerGameHideSeek:Toggle({
         hl.Adornee = model hl.Parent = model
         hsDoorHighlights[model] = hl
     end
+
     PlayerGameHideSeek:Toggle({
         Title = "ESP Door", Default = false,
         Callback = function(state)
@@ -2073,6 +2452,7 @@ PlayerGameHideSeek:Toggle({
     local hsPickupConn = nil
     local hsPickupHb = nil
     local lastPickupLabel = 0
+
     local function createPickupESP(obj)
         if hsPickupData[obj] or not (obj:IsA("Model") or obj:IsA("BasePart")) then return end
         local part = obj:IsA("BasePart") and obj or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
@@ -2101,6 +2481,7 @@ PlayerGameHideSeek:Toggle({
         tl.Parent = bb
         hsPickupData[obj] = { Highlight = hl, Billboard = bb, Label = tl, Part = part }
     end
+
     local function clearPickupsESP()
         for obj, data in pairs(hsPickupData) do
             data.Highlight:Destroy() data.Billboard:Destroy()
@@ -2110,6 +2491,7 @@ PlayerGameHideSeek:Toggle({
         if hsPickupHb then hsPickupHb:Disconnect() hsPickupHb = nil end
         hsPickupFolder = nil
     end
+
     PlayerGameHideSeek:Toggle({
         Title = "ESP Pickups", Default = false,
         Callback = function(state)
@@ -2143,6 +2525,51 @@ PlayerGameHideSeek:Toggle({
             end)
         end
     })
+
+    local manualSafeZoneEnabled = false
+    local manualSafeOrigin = nil
+
+    PlayerGameHideSeek:Toggle({
+        Title = "Manual Safe Zone Toggle", Default = false,
+        Callback = function(state)
+            manualSafeZoneEnabled = state
+            if state then
+                local _, root = getMyParts()
+                if not root then return end
+                manualSafeOrigin = root.CFrame
+                safeTeleport(CFrame.new(-805.61, 23.82, 310.84))
+                task.spawn(function()
+                    task.wait(0.3)
+                    local _, r = getMyParts()
+                    if manualSafeZoneEnabled and r then
+                        r.AssemblyLinearVelocity = Vector3.zero
+                        r.Anchored = true
+                    end
+                end)
+            else
+                local hum, root = getMyParts()
+                if root then
+                    root.Anchored = false
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end
+                if hum then
+                    hum.PlatformStand = false
+                    if hum.WalkSpeed == 0 then hum.WalkSpeed = 16 end
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+                if manualSafeOrigin then safeTeleport(manualSafeOrigin) manualSafeOrigin = nil end
+            end
+        end
+    })
+
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        if not manualSafeZoneEnabled then
+            local r = char:FindFirstChild("HumanoidRootPart")
+            if r then r.Anchored = false end
+        end
+    end)
 end
 
 do
@@ -2153,6 +2580,7 @@ do
     local lastMingleScan = 0
     local lastMingleAttempt = 0
     local cachedRooms = nil
+
     local function getMingleRooms()
         if cachedRooms and cachedRooms.Parent then return cachedRooms end
         local map = Workspace:FindFirstChild("Map")
@@ -2161,9 +2589,13 @@ do
         cachedRooms = inner and inner:FindFirstChild("Rooms")
         return cachedRooms
     end
+
     local function getRoomFloor(room)
+        -- Prioritize explicit floor parts
         local floor = room:FindFirstChild("Floor") or room:FindFirstChild("Center") or room:FindFirstChild("TeleportPart")
         if floor and floor:IsA("BasePart") then return floor end
+        
+        -- Fallback to any valid BasePart that isn't a door/prompt
         for _, part in ipairs(room:GetDescendants()) do
             if part:IsA("BasePart") then
                 local n = part.Name:lower()
@@ -2173,43 +2605,60 @@ do
             end
         end
     end
+
     local function enterMingleRoom(room, floor)
         mingleBusy = true
         task.spawn(function()
             local char = LocalPlayer.Character
             local root = char and char:FindFirstChild("HumanoidRootPart")
-            if not root then mingleBusy = false return end
+            if not root then 
+                mingleBusy = false 
+                return 
+            end
+            
+            -- Disable collision briefly to prevent getting stuck on walls during TP
             local saved = {}
             for _, p in ipairs(char:GetDescendants()) do
-                if p:IsA("BasePart") then saved[p] = p.CanCollide p.CanCollide = false end
+                if p:IsA("BasePart") then 
+                    saved[p] = p.CanCollide 
+                    p.CanCollide = false 
+                end
             end
-            safeTeleport(floor.CFrame + Vector3.new(0, 3, 0))
-            task.wait(0.3)
-            local prompt = room:FindFirstChildWhichIsA("ProximityPrompt", true)
-            if prompt and prompt.Enabled then pcall(fireproximityprompt, prompt) end
-            task.wait(0.1)
+            
+            -- FIX: Use the Floor's Y position so you don't spawn in mid-air and fall
+            safeTeleport(CFrame.new(floor.Position.X, floor.Position.Y + 3, floor.Position.Z))
+            
+            task.wait(0.5)
+            
+            -- Restore collision
             for p, collide in pairs(saved) do
                 if p.Parent then p.CanCollide = collide end
             end
-            task.wait(0.5)
+            
             mingleBusy = false
         end)
     end
+
     local function mingleScan(now)
         if mingleBusy or now - lastMingleAttempt < 1 then return end
         if not Workspace:GetAttribute("MINGLE_ONGOING") then return end
+        
         local targetCount = Workspace:GetAttribute("MINGLE_TARGET") or 0
         if targetCount <= 0 then return end
+        
         local myRoom = LocalPlayer:GetAttribute("MINGLE_ROOM")
         local myCount = LocalPlayer:GetAttribute("MINGLE_ROOM_COUNT") or 0
         if myRoom and myCount >= targetCount then return end
+        
         local rooms = getMingleRooms()
         if not rooms then return end
+        
         local counts = {}
         for _, plr in ipairs(Players:GetPlayers()) do
             local r = plr:GetAttribute("MINGLE_ROOM")
             if r then counts[r] = (counts[r] or 0) + 1 end
         end
+        
         for _, room in ipairs(rooms:GetChildren()) do
             local name = room.Name
             if name ~= myRoom and targetCount - (counts[name] or 0) == 1 then
@@ -2222,6 +2671,7 @@ do
             end
         end
     end
+
     PlayerGameMingle:Toggle({
         Title = "Auto Enter Room", Default = false,
         Callback = function(state)
@@ -2371,6 +2821,114 @@ end
 
 do
     local PlayerGameMinusOne = PlayerGame:CreateSubTab({ Title = "Minus One", Icon = "minus", Default = false })
+    local autoRpsEnabled = false
+    local rpsRemote = nil
+    local rpsConn = nil
+    local rpsBusy = false
+    local myItems = {}
+    local enemyItems = nil
+    local COUNTERS = { Rock = "Paper", Paper = "Scissors", Scissors = "Rock" }
+    local BEATS = { Rock = "Scissors", Paper = "Rock", Scissors = "Paper" }
+
+    local function fireChoose(hand, item)
+        if not rpsRemote then return end
+        myItems[hand] = item
+        pcall(function() rpsRemote:FireServer("chooseItem", hand, item) end)
+    end
+
+    local function attachRemote(remote)
+        if not remote or rpsRemote == remote then return end
+        rpsRemote = remote
+        if rpsConn then rpsConn:Disconnect() rpsConn = nil end
+        rpsConn = remote.OnClientEvent:Connect(function(cmd, payload)
+            if not autoRpsEnabled then return end
+            if cmd == "chooseItems" then
+                enemyItems = nil
+                if not rpsBusy then
+                    rpsBusy = true
+                    task.spawn(function()
+                        fireChoose("Left", "Rock")
+                        task.wait(0.05)
+                        fireChoose("Right", "Paper")
+                        rpsBusy = false
+                    end)
+                end
+            elseif cmd == "chooseArm" then
+                if type(payload) == "table" then
+                    if not (payload.Left == myItems.Left and payload.Right == myItems.Right) then
+                        enemyItems = payload
+                        if COUNTERS[payload.Left] then fireChoose("Left", COUNTERS[payload.Left]) end
+                        if COUNTERS[payload.Right] then fireChoose("Right", COUNTERS[payload.Right]) end
+                    end
+                end
+                if not rpsBusy then
+                    rpsBusy = true
+                    task.spawn(function()
+                        local arm = nil
+                        if enemyItems then
+                            for _, a in ipairs({ "Left", "Right" }) do
+                                if myItems[a] and BEATS[myItems[a]] == enemyItems[a] then
+                                    arm = a
+                                    break
+                                end
+                            end
+                        end
+                        if not arm then arm = "Left" end
+                        pcall(function() rpsRemote:FireServer("chooseArm", arm) end)
+                        task.wait(0.3)
+                        rpsBusy = false
+                    end)
+                end
+            elseif cmd == "cleanUp" then
+                myItems = {}
+                enemyItems = nil
+            end
+        end)
+    end
+
+    local function watchGUI(gui)
+        local function tryAttach()
+            local uuidVal = gui:FindFirstChild("UUID")
+            if not uuidVal or uuidVal.Value == "" then return end
+            local remote = ReplicatedStorage:FindFirstChild(uuidVal.Value)
+            if not remote then
+                local ok = pcall(function() remote = ReplicatedStorage:WaitForChild(uuidVal.Value, 10) end)
+                if not ok then remote = nil end
+            end
+            attachRemote(remote)
+        end
+        tryAttach()
+        local uuidVal = gui:FindFirstChild("UUID")
+        if uuidVal then uuidVal:GetPropertyChangedSignal("Value"):Connect(tryAttach) end
+        gui.ChildAdded:Connect(function(c)
+            if c.Name == "UUID" then tryAttach() end
+        end)
+    end
+
+    task.spawn(function()
+        local gui = LocalPlayer.PlayerGui:FindFirstChild("MinusOneUI")
+        if gui then watchGUI(gui) end
+        LocalPlayer.PlayerGui.ChildAdded:Connect(function(child)
+            if child.Name == "MinusOneUI" and autoRpsEnabled then
+                task.spawn(watchGUI, child)
+            end
+        end)
+    end)
+
+    PlayerGameMinusOne:Toggle({
+        Title = "Auto Win RPS (Always Counter)", Default = false,
+        Callback = function(state)
+            autoRpsEnabled = state
+            if state then
+                local gui = LocalPlayer.PlayerGui:FindFirstChild("MinusOneUI")
+                if gui and not rpsRemote then task.spawn(watchGUI, gui) end
+            else
+                myItems = {}
+                enemyItems = nil
+            end
+        end
+    })
+
     PlayerGameMinusOne:Button({
         Title = "Hide (Invisible Spot)",
         Callback = function() safeTeleport(CFrame.new(1249, 286, 601)) end
@@ -2378,111 +2936,719 @@ do
 end
 
 do
-    local PlayerGameGlass = PlayerGame:CreateSubTab({ Title = "Glass", Icon = "square", Default = false })
-    local glassEspEnabled = false
-    local glassHighlights = setmetatable({}, { __mode = "k" })
-    local glassConns = {}
-    local function clearGlassESP()
-        for _, conn in ipairs(glassConns) do pcall(function() conn:Disconnect() end) end
-        table.clear(glassConns)
-        for part, hl in pairs(glassHighlights) do pcall(function() hl:Destroy() end) end
-        table.clear(glassHighlights)
+    local PlayerGameMarble = PlayerGame:CreateSubTab({Title = "Marble Game", Icon = "circle", Default = false})
+    local predictEnabled = false
+    local renderConn, guiConn, remoteConn
+    local arena, gui, myBallName, remoteEvent, aimPart
+    local visuals = Workspace:FindFirstChild("KazeMarblePredict")
+    if visuals then visuals:Destroy() end
+    visuals = Instance.new("Folder")
+    visuals.Name = "KazeMarblePredict"
+    visuals.Parent = Workspace
+
+    local function newLine(name, color)
+        local p = Instance.new("Part")
+        p.Name = name
+        p.Anchored = true
+        p.CanCollide = false
+        p.CanQuery = false
+        p.CanTouch = false
+        p.CastShadow = false
+        p.Material = Enum.Material.Neon
+        p.Color = color
+        p.Size = Vector3.new(0.12, 0.12, 1)
+        p.Transparency = 1
+        p.Parent = visuals
+        return p
     end
-    local function applyGlassHighlight(part)
-        if not part:IsA("BasePart") or glassHighlights[part] then return end
-        local hl = Instance.new("Highlight")
-        hl.Name = "KazeGlassESP"
-        hl.Adornee = part
-        hl.FillTransparency = 0.4
-        hl.OutlineTransparency = 0
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        local function updateColor()
-            if part.CanCollide then
-                hl.FillColor = Color3.fromRGB(0, 255, 0) hl.OutlineColor = Color3.fromRGB(0, 255, 0)
-            else
-                hl.FillColor = Color3.fromRGB(255, 0, 0) hl.OutlineColor = Color3.fromRGB(255, 0, 0)
-            end
+
+    local function newMark(name, color, size)
+        local p = Instance.new("Part")
+        p.Name = name
+        p.Shape = Enum.PartType.Ball
+        p.Anchored = true
+        p.CanCollide = false
+        p.CanQuery = false
+        p.CanTouch = false
+        p.CastShadow = false
+        p.Material = Enum.Material.Neon
+        p.Color = color
+        p.Size = Vector3.new(size, size, size)
+        p.Transparency = 1
+        p.Parent = visuals
+        return p
+    end
+
+    local aimLine = newLine("AimLine", Color3.fromRGB(0, 255, 120))
+    local targetLine = newLine("TargetLine", Color3.fromRGB(255, 60, 60))
+    local deflectLine = newLine("DeflectLine", Color3.fromRGB(255, 220, 0))
+    local contactMark = newMark("ContactMark", Color3.fromRGB(0, 255, 120), 0.6)
+    local targetMark = newMark("TargetMark", Color3.fromRGB(255, 60, 60), 0.6)
+
+    local function hideAll()
+        for _, obj in ipairs(visuals:GetChildren()) do
+            obj.Transparency = 1
         end
-        updateColor()
-        hl.Parent = part
-        glassHighlights[part] = hl
-        glassConns[#glassConns + 1] = part:GetPropertyChangedSignal("CanCollide"):Connect(updateColor)
     end
-    local function watchGlassFolder(folder)
-        if not folder then return end
-        for _, part in ipairs(folder:GetDescendants()) do applyGlassHighlight(part) end
-        glassConns[#glassConns + 1] = folder.DescendantAdded:Connect(function(part)
-            if glassEspEnabled then applyGlassHighlight(part) end
+
+    local function drawLine(part, a, b)
+        local delta = b - a
+        local length = delta.Magnitude
+        if length < 0.1 then
+            part.Transparency = 1
+            return
+        end
+        part.Size = Vector3.new(0.12, 0.12, length)
+        part.CFrame = CFrame.lookAt(a + delta * 0.5, b)
+        part.Transparency = 0.15
+    end
+
+    local function flat(v)
+        return Vector3.new(v.X, 0, v.Z)
+    end
+
+    local function buttonsVisible()
+        local main = gui and gui:FindFirstChild("Main")
+        local buttons = main and main:FindFirstChild("Buttons")
+        return buttons ~= nil and buttons.Visible
+    end
+
+    local function bindRemote(remote)
+        if remoteEvent == remote then return end
+        if remoteConn then
+            remoteConn:Disconnect()
+            remoteConn = nil
+        end
+        remoteEvent = remote
+        if not remote or not remote:IsA("RemoteEvent") then return end
+        remoteConn = remote.OnClientEvent:Connect(function(cmd, arg)
+            if not predictEnabled then return end
+            if cmd == "onTurnGained" or cmd == "highlightBall" then
+                if typeof(arg) == "string" and (cmd == "onTurnGained" or buttonsVisible()) then
+                    myBallName = arg
+                end
+            elseif cmd == "onTurnLost" or cmd == "cleanUp" then
+                myBallName = nil
+                hideAll()
+            end
         end)
     end
-    PlayerGameGlass:Toggle({
-        Title = "Glass ESP", Default = false,
-        Callback = function(state)
-            glassEspEnabled = state
-            clearGlassESP()
-            if not state then return end
-            local folder = Workspace:FindFirstChild("Glasses", true) or Workspace:FindFirstChild("Glass", true)
-            if folder then
-                watchGlassFolder(folder)
+
+    local function resolve()
+        local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local foundGui = playerGui and playerGui:FindFirstChild("MarbleGameUI")
+        if not foundGui then
+            gui = nil
+            arena = nil
+            aimPart = nil
+            bindRemote(nil)
+            return false
+        end
+        gui = foundGui
+        local uuid = foundGui:FindFirstChild("UUID")
+        if not uuid or typeof(uuid.Value) ~= "string" or uuid.Value == "" then return false end
+        local foundArena = Workspace:FindFirstChild(uuid.Value)
+        if not foundArena then return false end
+        if arena ~= foundArena then
+            arena = foundArena
+            aimPart = nil
+            myBallName = nil
+        end
+        bindRemote(ReplicatedStorage:FindFirstChild(uuid.Value))
+        return true
+    end
+
+    local function liveBall(balls)
+        local holder = arena and arena:FindFirstChild("Highlight")
+        local highlight = holder and holder:FindFirstChildOfClass("Highlight")
+        if not highlight and arena then
+            highlight = arena:FindFirstChildOfClass("Highlight")
+        end
+        if highlight and highlight.Adornee and highlight.Adornee.Parent == balls then
+            return highlight.Adornee
+        end
+        if myBallName then
+            local ball = balls:FindFirstChild(myBallName)
+            if ball and ball:IsA("BasePart") then return ball end
+        end
+    end
+
+    local function findAimPart(myBall)
+        if aimPart and aimPart.Parent == arena then
+            local startAttachment = aimPart:FindFirstChild("Start")
+            local endAttachment = aimPart:FindFirstChild("End")
+            if startAttachment and endAttachment and startAttachment:IsA("Attachment") and endAttachment:IsA("Attachment") then
+                if not myBall or (startAttachment.WorldPosition - myBall.Position).Magnitude < 15 then
+                    return aimPart
+                end
+            end
+        end
+        aimPart = nil
+        if not arena then return end
+        local bestPart, bestDistance
+        for _, obj in ipairs(arena:GetChildren()) do
+            if obj:IsA("BasePart") then
+                local startAttachment = obj:FindFirstChild("Start")
+                local endAttachment = obj:FindFirstChild("End")
+                if startAttachment and endAttachment and startAttachment:IsA("Attachment") and endAttachment:IsA("Attachment") then
+                    local distance = myBall and (startAttachment.WorldPosition - myBall.Position).Magnitude or 0
+                    if not bestDistance or distance < bestDistance then
+                        bestPart = obj
+                        bestDistance = distance
+                    end
+                end
+            end
+        end
+        if bestPart and (not myBall or bestDistance < 15) then
+            aimPart = bestPart
+            return bestPart
+        end
+    end
+
+    local function getAim(myBall)
+        local obj = findAimPart(myBall)
+        if not obj then return nil, 0 end
+        local startAttachment = obj:FindFirstChild("Start")
+        local endAttachment = obj:FindFirstChild("End")
+        if not startAttachment or not endAttachment then
+            aimPart = nil
+            return nil, 0
+        end
+        local delta = flat(endAttachment.WorldPosition - startAttachment.WorldPosition)
+        local power = delta.Magnitude
+        if power < 0.05 then return nil, 0 end
+        return delta.Unit, math.clamp(power, 1, 120)
+    end
+
+    local function getWallDistance(myBall, direction, maxDistance)
+        local walls = arena and arena:FindFirstChild("Walls")
+        if not walls then return maxDistance end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Include
+        params.FilterDescendantsInstances = {walls}
+        params.IgnoreWater = true
+        local result = Workspace:Raycast(myBall.Position, direction * maxDistance, params)
+        if result then
+            return math.clamp(flat(result.Position - myBall.Position).Magnitude, 0, maxDistance)
+        end
+        return maxDistance
+    end
+
+    local function findFirstBallHit(myBall, balls, direction, maxDistance)
+        local origin = flat(myBall.Position)
+        local radius = math.min(myBall.Size.X, myBall.Size.Z) * 0.5
+        local bestDistance, bestBall, bestNormal
+        for _, ball in ipairs(balls:GetChildren()) do
+            if ball:IsA("BasePart") and ball ~= myBall then
+                local combinedRadius = radius + math.min(ball.Size.X, ball.Size.Z) * 0.5
+                if math.abs(ball.Position.Y - myBall.Position.Y) <= combinedRadius then
+                    local relative = flat(ball.Position) - origin
+                    local projection = relative:Dot(direction)
+                    if projection > 0 and projection <= maxDistance + combinedRadius then
+                        local perpendicularSquared = relative:Dot(relative) - projection * projection
+                        local radiusSquared = combinedRadius * combinedRadius
+                        if perpendicularSquared <= radiusSquared then
+                            local offset = math.sqrt(math.max(radiusSquared - perpendicularSquared, 0))
+                            local distance = projection - offset
+                            if distance >= 0 and distance <= maxDistance and (not bestDistance or distance < bestDistance) then
+                                local contact = origin + direction * distance
+                                local normal = flat(ball.Position) - contact
+                                if normal.Magnitude > 0.01 then
+                                    bestDistance = distance
+                                    bestBall = ball
+                                    bestNormal = normal.Unit
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return bestDistance, bestBall, bestNormal
+    end
+
+    local function render()
+        if not predictEnabled then
+            hideAll()
+            return
+        end
+        if not (gui and gui.Parent and arena and arena.Parent) then
+            if not resolve() then
+                hideAll()
+                return
+            end
+        end
+        if not buttonsVisible() then
+            hideAll()
+            return
+        end
+        local balls = arena:FindFirstChild("Balls")
+        if not balls then
+            hideAll()
+            return
+        end
+        local myBall = liveBall(balls)
+        if not myBall then
+            hideAll()
+            return
+        end
+        myBallName = myBall.Name
+        local direction, power = getAim(myBall)
+        if not direction then
+            hideAll()
+            return
+        end
+        local origin = flat(myBall.Position)
+        local y = myBall.Position.Y
+        local maxDistance = getWallDistance(myBall, direction, power)
+        if maxDistance < 0.1 then
+            hideAll()
+            return
+        end
+        local hitDistance, hitBall, normal = findFirstBallHit(myBall, balls, direction, maxDistance)
+        local startPosition = Vector3.new(origin.X, y, origin.Z)
+        if hitBall and hitDistance and normal then
+            local contact = origin + direction * hitDistance
+            local contactPosition = Vector3.new(contact.X, y, contact.Z)
+            local targetPosition = Vector3.new(hitBall.Position.X, y, hitBall.Position.Z)
+            local approach = math.clamp(direction:Dot(normal), 0, 1)
+            local tangent = direction - normal * approach
+            local remainingDistance = math.max(maxDistance - hitDistance, 0)
+            local targetDistance = remainingDistance * approach
+            local deflectDistance = remainingDistance * tangent.Magnitude
+            local targetEnd = targetPosition + normal * targetDistance
+            drawLine(aimLine, startPosition, contactPosition)
+            drawLine(targetLine, targetPosition, targetEnd)
+            if tangent.Magnitude > 0.01 and deflectDistance > 0.1 then
+                drawLine(deflectLine, contactPosition, contactPosition + tangent.Unit * deflectDistance)
             else
-                glassConns[#glassConns + 1] = Workspace.DescendantAdded:Connect(function(inst)
-                    if not glassEspEnabled then return end
-                    if inst.Name == "Glasses" or inst.Name == "Glass" then
-                        if inst:IsA("Folder") or inst:IsA("Model") then watchGlassFolder(inst) end
+                deflectLine.Transparency = 1
+            end
+            contactMark.CFrame = CFrame.new(contactPosition)
+            contactMark.Transparency = 0.25
+            targetMark.CFrame = CFrame.new(targetEnd)
+            targetMark.Transparency = 0.25
+        else
+            local endPosition = startPosition + direction * maxDistance
+            drawLine(aimLine, startPosition, endPosition)
+            targetLine.Transparency = 1
+            deflectLine.Transparency = 1
+            contactMark.CFrame = CFrame.new(endPosition)
+            contactMark.Transparency = 0.25
+            targetMark.Transparency = 1
+        end
+    end
+
+    local function stopPredictor()
+        predictEnabled = false
+        if renderConn then
+            renderConn:Disconnect()
+            renderConn = nil
+        end
+        if guiConn then
+            guiConn:Disconnect()
+            guiConn = nil
+        end
+        if remoteConn then
+            remoteConn:Disconnect()
+            remoteConn = nil
+        end
+        remoteEvent = nil
+        arena = nil
+        gui = nil
+        aimPart = nil
+        myBallName = nil
+        hideAll()
+    end
+
+    PlayerGameMarble:Paragraph({
+        Title = "Prediction Colors",
+        Content = "🟢 Green — Aim Line\nShows your marble's shot direction and power.\n\n🔴 Red — Target Line\nPredicts the direction the target marble will move after impact.\n\n🟡 Yellow — Deflect Line\nPredicts the direction your marble will move after the collision."
+    })
+
+    PlayerGameMarble:Toggle({
+        Title = "Predict Shot Lines",
+        Default = false,
+        Callback = function(state)
+            if not state then
+                stopPredictor()
+                return
+            end
+            stopPredictor()
+            predictEnabled = true
+            resolve()
+            local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if playerGui then
+                guiConn = playerGui.ChildAdded:Connect(function(child)
+                    if predictEnabled and child.Name == "MarbleGameUI" then
+                        task.defer(function()
+                            if predictEnabled then resolve() end
+                        end)
                     end
                 end)
             end
+            renderConn = RunService.RenderStepped:Connect(function()
+                if predictEnabled then render() end
+            end)
         end
     })
-    local trollGlassEnabled = false
-    local trollBlocks = setmetatable({}, { __mode = "k" })
-    local trollConns = {}
-    local function clearTrollGlass()
-        for _, conn in ipairs(trollConns) do pcall(function() conn:Disconnect() end) end
-        table.clear(trollConns)
-        for part, block in pairs(trollBlocks) do pcall(function() block:Destroy() end) end
-        table.clear(trollBlocks)
+end
+
+do
+    local PlayerGameGlass = PlayerGame:CreateSubTab({Title = "Glass", Icon = "square", Default = false})
+
+    local function getGlassFolder()
+        local map = Workspace:FindFirstChild("Map")
+        local glass = map and map:FindFirstChild("Glass")
+        local glasses = glass and glass:FindFirstChild("Glasses")
+        if glasses then return glasses end
+        return Workspace:FindFirstChild("Glasses", true) or Workspace:FindFirstChild("Glass", true)
     end
+
+    local glassEspEnabled = false
+    local glassHighlights = {}
+    local glassConnections = {}
+    local glassFolder
+
+    local function clearGlassESP()
+        for _, conn in ipairs(glassConnections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        table.clear(glassConnections)
+        for part, hl in pairs(glassHighlights) do
+            pcall(function() hl:Destroy() end)
+            glassHighlights[part] = nil
+        end
+        glassFolder = nil
+    end
+
+    local function applyGlassHighlight(part)
+        if not glassEspEnabled or not part:IsA("BasePart") or glassHighlights[part] then return end
+
+        local hl = Instance.new("Highlight")
+        hl.Name = "KazeGlassESP"
+        hl.Adornee = part
+        hl.FillTransparency = 0.35
+        hl.OutlineTransparency = 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+
+        local function updateColor()
+            if not glassEspEnabled or not hl.Parent then return end
+            local color = part.CanCollide and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 0, 0)
+            hl.FillColor = color
+            hl.OutlineColor = color
+        end
+
+        glassHighlights[part] = hl
+        hl.Parent = Workspace
+        updateColor()
+
+        table.insert(glassConnections, part:GetPropertyChangedSignal("CanCollide"):Connect(updateColor))
+        table.insert(glassConnections, part.Destroying:Connect(function()
+            if glassHighlights[part] == hl then
+                glassHighlights[part] = nil
+            end
+            pcall(function() hl:Destroy() end)
+        end))
+    end
+
+    local function watchGlassFolder(folder)
+        if not glassEspEnabled or not folder or glassFolder == folder then return end
+        glassFolder = folder
+        for _, part in ipairs(folder:GetDescendants()) do
+            applyGlassHighlight(part)
+        end
+        table.insert(glassConnections, folder.DescendantAdded:Connect(function(part)
+            if glassEspEnabled then applyGlassHighlight(part) end
+        end))
+    end
+
+    local function startGlassESP()
+        local folder = getGlassFolder()
+        if folder then
+            watchGlassFolder(folder)
+            return
+        end
+
+        local waitConn
+        waitConn = Workspace.DescendantAdded:Connect(function()
+            if not glassEspEnabled then
+                waitConn:Disconnect()
+                return
+            end
+            local found = getGlassFolder()
+            if found then
+                waitConn:Disconnect()
+                watchGlassFolder(found)
+            end
+        end)
+        table.insert(glassConnections, waitConn)
+    end
+
+    PlayerGameGlass:Toggle({
+        Title = "Glass ESP",
+        Default = false,
+        Callback = function(Value)
+            glassEspEnabled = Value
+            clearGlassESP()
+            if glassEspEnabled then startGlassESP() end
+        end
+    })
+
+    local trollGlassEnabled = false
+    local trollBlocks = {}
+    local trollConnections = {}
+    local trollFolder
+
+    local function clearTrollGlass()
+        for _, conn in ipairs(trollConnections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        table.clear(trollConnections)
+        for part, block in pairs(trollBlocks) do
+            pcall(function() block:Destroy() end)
+            trollBlocks[part] = nil
+        end
+        trollFolder = nil
+    end
+
     local function applyTrollBlock(part)
-        if not part:IsA("BasePart") or trollBlocks[part] or part.CanCollide then return end
+        if not trollGlassEnabled or not part:IsA("BasePart") or trollBlocks[part] or part.CanCollide then return end
+
         local block = Instance.new("Part")
         block.Name = "TrollSolidBlock"
         block.Size = part.Size + Vector3.new(0.5, 0.5, 0.5)
         block.CFrame = part.CFrame
         block.Anchored = true
         block.CanCollide = true
+        block.CanTouch = false
+        block.CanQuery = false
         block.Material = Enum.Material.Neon
         block.Color = Color3.fromRGB(255, 165, 0)
         block.Transparency = 0.5
-        block.Parent = part
+        block.Parent = Workspace
         trollBlocks[part] = block
+
+        table.insert(trollConnections, part.Destroying:Connect(function()
+            if trollBlocks[part] == block then
+                trollBlocks[part] = nil
+            end
+            pcall(function() block:Destroy() end)
+        end))
     end
+
     local function watchTrollFolder(folder)
-        if not folder then return end
-        for _, part in ipairs(folder:GetDescendants()) do applyTrollBlock(part) end
-        trollConns[#trollConns + 1] = folder.DescendantAdded:Connect(function(part)
+        if not trollGlassEnabled or not folder or trollFolder == folder then return end
+        trollFolder = folder
+        for _, part in ipairs(folder:GetDescendants()) do
+            applyTrollBlock(part)
+        end
+        table.insert(trollConnections, folder.DescendantAdded:Connect(function(part)
             if trollGlassEnabled then applyTrollBlock(part) end
-        end)
+        end))
     end
+
+    local function startTrollGlass()
+        local folder = getGlassFolder()
+        if folder then
+            watchTrollFolder(folder)
+            return
+        end
+
+        local waitConn
+        waitConn = Workspace.DescendantAdded:Connect(function()
+            if not trollGlassEnabled then
+                waitConn:Disconnect()
+                return
+            end
+            local found = getGlassFolder()
+            if found then
+                waitConn:Disconnect()
+                watchTrollFolder(found)
+            end
+        end)
+        table.insert(trollConnections, waitConn)
+    end
+
     PlayerGameGlass:Toggle({
-        Title = "Troll Glass", Default = false,
-        Callback = function(state)
-            trollGlassEnabled = state
+        Title = "Troll Glass",
+        Default = false,
+        Callback = function(Value)
+            trollGlassEnabled = Value
             clearTrollGlass()
-            if not state then return end
-            local folder = Workspace:FindFirstChild("Glasses", true) or Workspace:FindFirstChild("Glass", true)
-            if folder then
-                watchTrollFolder(folder)
-            else
-                trollConns[#trollConns + 1] = Workspace.DescendantAdded:Connect(function(inst)
-                    if not trollGlassEnabled then return end
-                    if inst.Name == "Glasses" or inst.Name == "Glass" then
-                        if inst:IsA("Folder") or inst:IsA("Model") then watchTrollFolder(inst) end
-                    end
+            if trollGlassEnabled then startTrollGlass() end
+        end
+    })
+end
+
+do
+    local PlayerGameSquidGame = PlayerGame:CreateSubTab({ Title = "Squid Game", Icon = "shield", Default = false })
+
+    local function getSquidGame()
+        local map = Workspace:FindFirstChild("Map")
+        return map and map:FindFirstChild("SquidGame")
+    end
+
+    local sgGodEnabled = false
+    local sgGodHb = nil
+    local lastSgGod = 0
+    local savedTouchZone = setmetatable({}, { __mode = "k" })
+
+    local function applySgGodPart(part)
+        if not savedTouchZone[part] then
+            savedTouchZone[part] = {
+                CanTouch = part.CanTouch,
+                hadTransmitter = part:FindFirstChildWhichIsA("TouchTransmitter") ~= nil
+            }
+        end
+        if part.CanTouch then part.CanTouch = false end
+        for _, obj in ipairs(part:GetChildren()) do
+            if obj:IsA("TouchTransmitter") then obj:Destroy() end
+        end
+    end
+
+    local function sgGodScan()
+        local sg = getSquidGame()
+        local zone = sg and sg:FindFirstChild("TouchZone")
+        if not zone then return end
+        if zone:IsA("BasePart") then applySgGodPart(zone) end
+        for _, desc in ipairs(zone:GetDescendants()) do
+            if desc:IsA("TouchTransmitter") then
+                desc:Destroy()
+            elseif desc:IsA("BasePart") then
+                applySgGodPart(desc)
+            end
+        end
+    end
+
+    PlayerGameSquidGame:Toggle({
+        Title = "God Mode", Default = false,
+        Callback = function(state)
+            sgGodEnabled = state
+            if sgGodHb then sgGodHb:Disconnect() sgGodHb = nil end
+            if state then
+                sgGodScan()
+                sgGodHb = RunService.Heartbeat:Connect(function()
+                    if not sgGodEnabled then return end
+                    local now = tick()
+                    if now - lastSgGod < 0.3 then return end
+                    lastSgGod = now
+                    sgGodScan()
                 end)
+            else
+                for part, props in pairs(savedTouchZone) do
+                    if part.Parent then
+                        part.CanTouch = props.CanTouch
+                        if props.hadTransmitter and not part:FindFirstChildWhichIsA("TouchTransmitter") then
+                            pcall(function()
+                                local tt = Instance.new("TouchTransmitter")
+                                tt.Parent = part
+                            end)
+                        end
+                    end
+                end
+                table.clear(savedTouchZone)
             end
         end
     })
+
+    local sgBarrierEnabled = false
+    local sgBarrierHb = nil
+    local sgBarrierConn = nil
+    local lastSgBarrier = 0
+    local savedBarrier = setmetatable({}, { __mode = "k" })
+
+    local function applySgBarrier(part)
+        if not savedBarrier[part] then
+            savedBarrier[part] = { CanCollide = part.CanCollide }
+            if sgBarrierConn then sgBarrierConn:Disconnect() end
+            sgBarrierConn = part:GetPropertyChangedSignal("CanCollide"):Connect(function()
+                if sgBarrierEnabled and part.Parent and not part.CanCollide then
+                    part.CanCollide = true
+                end
+            end)
+        end
+        if not part.CanCollide then part.CanCollide = true end
+    end
+
+    local function sgBarrierScan()
+        local sg = getSquidGame()
+        local touch = sg and sg:FindFirstChild("Touch")
+        local main = touch and touch:FindFirstChild("Main")
+        if main and main:IsA("BasePart") then applySgBarrier(main) end
+    end
+
+    PlayerGameSquidGame:Toggle({
+        Title = "Add Barrier", Default = false,
+        Callback = function(state)
+            sgBarrierEnabled = state
+            if sgBarrierHb then sgBarrierHb:Disconnect() sgBarrierHb = nil end
+            if sgBarrierConn then sgBarrierConn:Disconnect() sgBarrierConn = nil end
+            if state then
+                sgBarrierScan()
+                sgBarrierHb = RunService.Heartbeat:Connect(function()
+                    if not sgBarrierEnabled then return end
+                    local now = tick()
+                    if now - lastSgBarrier < 0.3 then return end
+                    lastSgBarrier = now
+                    sgBarrierScan()
+                end)
+            else
+                for part, props in pairs(savedBarrier) do
+                    if part.Parent then part.CanCollide = props.CanCollide end
+                end
+                table.clear(savedBarrier)
+            end
+        end
+    })
+
+    local sgAntiPushEnabled = false
+    local sgAntiPushHb = nil
+
+    PlayerGameSquidGame:Toggle({
+        Title = "Anti Push", Default = false,
+        Callback = function(state)
+            sgAntiPushEnabled = state
+            if sgAntiPushHb then sgAntiPushHb:Disconnect() sgAntiPushHb = nil end
+            if state then
+                sgAntiPushHb = RunService.Heartbeat:Connect(function()
+                    if not sgAntiPushEnabled then return end
+                    local hum, root = getMyParts()
+                    if not (hum and root) then return end
+                    if hum.MoveDirection.Magnitude > 0 then
+                        if root.Anchored then root.Anchored = false end
+                        if hum.PlatformStand then hum.PlatformStand = false end
+                    else
+                        if hum.PlatformStand then hum.PlatformStand = false end
+                        if not root.Anchored then
+                            root.AssemblyLinearVelocity = Vector3.zero
+                            root.AssemblyAngularVelocity = Vector3.zero
+                            root.Anchored = true
+                        end
+                    end
+                end)
+            else
+                local hum, root = getMyParts()
+                if root then
+                    root.Anchored = false
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                end
+                if hum then
+                    hum.PlatformStand = false
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+            end
+        end
+    })
+
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        task.wait(0.5)
+        if not sgAntiPushEnabled then
+            local r = char:FindFirstChild("HumanoidRootPart")
+            if r then r.Anchored = false end
+        end
+    end)
 end
 
 do
@@ -2530,6 +3696,9 @@ do
     local DetectiveTab = Window:CreateTab({ Title = "Detective", Icon = "hat-glasses" })
     local DetectiveMain = DetectiveTab:CreateSubTab({ Title = "Main", Icon = "hat-glasses", Default = true })
     local DetectiveESP = DetectiveTab:CreateSubTab({ Title = "ESP", Icon = "eye", Default = false })
+
+    local HttpService = game:GetService("HttpService")
+
     local function getExactPrompt(obj)
         if not obj then return nil end
         local p = obj:FindFirstChildOfClass("ProximityPrompt")
@@ -2540,45 +3709,79 @@ do
         end
         return nil
     end
-    local function hasGuard()
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr.Team and plr.Team.Name == "Guard" then return true end
+
+    local antiDetectionEnabled = false
+    local originalGetAttribute = LocalPlayer.GetAttribute
+
+    local function modifiedGetAttribute(self, attributeName)
+        if antiDetectionEnabled and self == LocalPlayer then
+            if attributeName == "DetectiveDetection" then
+                return 0
+            elseif attributeName == "DetectiveDetected" then
+                return false
+            end
         end
-        return false
+        return originalGetAttribute(self, attributeName)
     end
+
+    DetectiveMain:Toggle({
+        Title = "Anti Detection",
+        Default = false,
+        Callback = function(state)
+            antiDetectionEnabled = state
+            if state then
+                LocalPlayer.GetAttribute = modifiedGetAttribute
+                pcall(function()
+                    originalGetAttribute(LocalPlayer, "DetectiveDetection")
+                end)
+            else
+                LocalPlayer.GetAttribute = originalGetAttribute
+            end
+        end
+    })
+
     DetectiveMain:Button({
-        Title = "Collect Evidence", Description = "Only Working If there's A Guard",
+        Title = "Collect Evidence",
         Callback = function()
             task.spawn(function()
-                if not hasGuard() then
-                    Window:Notify({ Title = "No Guard", Content = "There Is No Guard. You Will Die!", Duration = 10 })
-                    return
-                end
                 local char = LocalPlayer.Character
                 if not char then return end
+                
                 local evidenceFolder = Workspace:FindFirstChild("Data")
                     and Workspace.Data:FindFirstChild("Detective")
                     and Workspace.Data.Detective:FindFirstChild("Evidence")
                     and Workspace.Data.Detective.Evidence:FindFirstChild("Instances")
+                    
                 if evidenceFolder then
                     local count = 0
                     for _, ev in ipairs(evidenceFolder:GetChildren()) do
                         if count >= 8 or not char.Parent then break end
+                        
                         if ev and ev.Parent then
                             local evCFrame
-                            if ev:IsA("BasePart") then evCFrame = ev.CFrame
-                            elseif ev:IsA("Model") then evCFrame = ev:GetPivot() end
+                            if ev:IsA("BasePart") then 
+                                evCFrame = ev.CFrame
+                            elseif ev:IsA("Model") then 
+                                evCFrame = ev:GetPivot() 
+                            end
+                            
                             if evCFrame then
                                 char:PivotTo(evCFrame + Vector3.new(0, 3, 0))
-                                task.wait(0.5)
+                                task.wait(0.4)
+                                
                                 local evPrompt = getExactPrompt(ev)
                                 if evPrompt and evPrompt.Enabled then
                                     pcall(function()
-                                        if fireproximityprompt then fireproximityprompt(evPrompt)
-                                        else evPrompt:InputHoldBegin() task.wait(evPrompt.HoldDuration + 0.05) evPrompt:InputHoldEnd() end
+                                        if fireproximityprompt then 
+                                            fireproximityprompt(evPrompt)
+                                        else 
+                                            evPrompt:InputHoldBegin() 
+                                            task.wait(evPrompt.HoldDuration + 0.05) 
+                                            evPrompt:InputHoldEnd() 
+                                        end
                                     end)
                                 end
-                                task.wait(0.5)
+                                task.wait(0.4)
                                 count = count + 1
                             end
                         end
@@ -2587,6 +3790,7 @@ do
             end)
         end
     })
+
     DetectiveMain:Button({
         Title = "Deposit Evidence",
         Callback = function()
@@ -2609,15 +3813,78 @@ do
             end)
         end
     })
+
+    DetectiveMain:Button({
+        Title = "Teleport to Island",
+        Callback = function()
+            task.spawn(function()
+                local char = LocalPlayer.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                if not hrp then return end
+
+                local pier = Workspace:FindFirstChild("Island") and Workspace.Island:FindFirstChild("Pier")
+                if pier then
+                    local children = pier:GetChildren()
+                    local targetObj = children[10]
+                    
+                    if targetObj then
+                        local targetCFrame
+                        if targetObj:IsA("BasePart") then
+                            targetCFrame = targetObj.CFrame
+                        else
+                            local primary = targetObj.PrimaryPart or targetObj:FindFirstChildWhichIsA("BasePart", true)
+                            if primary then targetCFrame = primary.CFrame end
+                        end
+                        
+                        if targetCFrame then
+                            local behindCFrame = targetCFrame * CFrame.new(0, 0, 30)
+                            
+                            hrp.AssemblyLinearVelocity = Vector3.zero
+                            hrp.AssemblyAngularVelocity = Vector3.zero
+                            hrp.CFrame = behindCFrame
+                            return
+                        end
+                    end
+                end
+
+                local data = Workspace:FindFirstChild("Data")
+                local detective = data and data:FindFirstChild("Detective")
+                local islandsFinds = detective and detective:FindFirstChild("IslandsFinds")
+                
+                if islandsFinds then
+                    for _, islandFind in ipairs(islandsFinds:GetChildren()) do
+                        if islandFind:IsA("BasePart") then
+                            hrp.AssemblyLinearVelocity = Vector3.zero
+                            hrp.AssemblyAngularVelocity = Vector3.zero
+                            hrp.CFrame = islandFind.CFrame
+                            task.wait(0.2)
+                            if firetouchinterest then
+                                pcall(function()
+                                    firetouchinterest(hrp, islandFind, 0)
+                                    task.wait(0.1)
+                                    firetouchinterest(hrp, islandFind, 1)
+                                end)
+                            end
+                            task.wait(0.5)
+                            break
+                        end
+                    end
+                end
+            end)
+        end
+    })
+
     local evidenceEspEnabled = false
     local evidenceHighlights = {}
     local evidenceConnections = {}
+
     local function clearEvidenceESP()
         for _, conn in ipairs(evidenceConnections) do pcall(function() conn:Disconnect() end) end
         table.clear(evidenceConnections)
         for _, hl in pairs(evidenceHighlights) do pcall(function() hl:Destroy() end) end
         table.clear(evidenceHighlights)
     end
+
     local function applyEvidenceHighlight(obj)
         if not obj or evidenceHighlights[obj] then return end
         if obj:IsA("BasePart") or obj:IsA("Model") then
@@ -2630,6 +3897,7 @@ do
             evidenceHighlights[obj] = hl
         end
     end
+
     DetectiveESP:Toggle({
         Title = "ESP Evidence", Default = false,
         Callback = function(state)
@@ -2650,8 +3918,10 @@ do
             end)
         end
     })
+
     local detectiveActive = false
     local detectiveConn = nil
+
     DetectiveESP:Toggle({
         Title = "ESP Island", Default = false,
         Callback = function(state)
@@ -2709,226 +3979,428 @@ do
     })
 end
 
-do
-    local GuardTab = Window:CreateTab({ Title = "Guard", Icon = "venetian-mask" })
-    local GuardMain = GuardTab:CreateSubTab({ Title = "Main", Icon = "venetian-mask", Default = true })
-    local autoCleanEnabled = false
-    local cleanConn = nil
-    local cleanThrottle = 0
-    GuardMain:Toggle({
-        Title = "Auto Clean Near Dead Bodies", Default = false,
-        Callback = function(state)
-            autoCleanEnabled = state
-            if cleanConn then cleanConn:Disconnect() cleanConn = nil end
+local GuardTab = Window:CreateTab({ Title = "Guard", Icon = "venetian-mask" })
+local GuardMain = GuardTab:CreateSubTab({ Title = "Main", Icon = "venetian-mask", Default = true })
+
+local autoCleanEnabled = false
+local cleanConn = nil
+local cleanThrottle = 0
+
+local function getPrompt(obj)
+    if not obj then return nil end
+    return obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+end
+
+local function firePrompt(prompt)
+    if prompt and prompt.Enabled then
+        pcall(function()
+            if fireproximityprompt then 
+                fireproximityprompt(prompt) 
+            else 
+                prompt:InputHoldBegin() 
+                task.wait(prompt.HoldDuration + 0.05) 
+                prompt:InputHoldEnd() 
+            end
+        end)
+    end
+end
+
+GuardMain:Toggle({
+    Title = "Auto Clean Nearest Dead Body",
+    Default = false,
+    Callback = function(state)
+        autoCleanEnabled = state
+        if cleanConn then cleanConn:Disconnect() cleanConn = nil end
+        if not autoCleanEnabled then return end
+        
+        cleanConn = RunService.Heartbeat:Connect(function()
             if not autoCleanEnabled then return end
-            cleanConn = RunService.Heartbeat:Connect(function()
-                if not autoCleanEnabled then return end
-                local now = tick()
-                if now - cleanThrottle < 0.5 then return end
-                cleanThrottle = now
-                local data = Workspace:FindFirstChild("Data")
-                local deadFolder = data and data:FindFirstChild("DeadCharacters")
-                if not deadFolder then return end
-                for _, body in ipairs(deadFolder:GetChildren()) do
-                    if body and body:IsA("Model") then
-                        local prompt = body:FindFirstChildWhichIsA("ProximityPrompt", true)
-                        if prompt and prompt.Enabled then
-                            pcall(function()
-                                prompt.MaxActivationDistance = 10000
-                                prompt.RequiresLineOfSight = false
-                            end)
-                            pcall(fireproximityprompt, prompt)
+            local now = tick()
+            if now - cleanThrottle < 0.5 then return end
+            cleanThrottle = now
+            
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            
+            local data = Workspace:FindFirstChild("Data")
+            local deadFolder = data and data:FindFirstChild("DeadCharacters")
+            if not deadFolder then return end
+            
+            local nearestBody, shortestDist = nil, math.huge
+            for _, body in ipairs(deadFolder:GetChildren()) do
+                if body and body:IsA("Model") then
+                    local root = body:FindFirstChild("HumanoidRootPart") or body.PrimaryPart
+                    if root then
+                        local dist = (root.Position - hrp.Position).Magnitude
+                        if dist < shortestDist then
+                            shortestDist = dist
+                            nearestBody = body
                         end
                     end
                 end
-            end)
-        end
-    })
-    local autoBurnEnabled = false
-    local burnConn = nil
-    local burnThrottle = 0
-    local burnState = "tp1"
-    GuardMain:Toggle({
-        Title = "Auto Burn Coffins", Default = false,
-        Callback = function(state)
-            autoBurnEnabled = state
-            if burnConn then burnConn:Disconnect() burnConn = nil end
-            if not autoBurnEnabled then return end
-            burnConn = RunService.Heartbeat:Connect(function()
-                if not autoBurnEnabled then return end
-                local now = tick()
-                if now - burnThrottle < 0.2 then return end
-                burnThrottle = now
-                local char = LocalPlayer.Character
-                local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                if not hrp then return end
-                local data = Workspace:FindFirstChild("Data")
-                local incRoom = data and data:FindFirstChild("IncinerationRoom")
-                local pickupFolder = incRoom and incRoom:FindFirstChild("PickupCoffins")
-                if burnState == "tp1" then
-                    if pickupFolder and #pickupFolder:GetChildren() > 0 then
-                        hrp.AssemblyLinearVelocity = Vector3.zero
-                        hrp.AssemblyAngularVelocity = Vector3.zero
-                        hrp.CFrame = CFrame.new(8119, 82, 3578)
-                        burnState = "pick"
-                    end
-                elseif burnState == "pick" then
-                    local picked = false
-                    if pickupFolder then
-                        for _, child in ipairs(pickupFolder:GetChildren()) do
-                            local prompt = child:FindFirstChildWhichIsA("ProximityPrompt", true)
-                            if prompt and prompt.Enabled then
-                                pcall(fireproximityprompt, prompt)
-                                picked = true
-                                break
-                            end
+            end
+            
+            if nearestBody then
+                local prompt = getPrompt(nearestBody)
+                if prompt then
+                    pcall(function()
+                        prompt.MaxActivationDistance = 10000
+                        prompt.RequiresLineOfSight = false
+                    end)
+                    firePrompt(prompt)
+                end
+            end
+        end)
+    end
+})
+
+GuardMain:Button({
+    Title = "TP & Clean Dead Bodies",
+    Callback = function()
+        task.spawn(function()
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            
+            local originalCFrame = hrp.CFrame
+            
+            local data = Workspace:FindFirstChild("Data")
+            local deadFolder = data and data:FindFirstChild("DeadCharacters")
+            if not deadFolder then return end
+            
+            local nearestBody, shortestDist = nil, math.huge
+            for _, body in ipairs(deadFolder:GetChildren()) do
+                if body and body:IsA("Model") then
+                    local root = body:FindFirstChild("HumanoidRootPart") or body.PrimaryPart
+                    if root then
+                        local dist = (root.Position - hrp.Position).Magnitude
+                        if dist < shortestDist then
+                            shortestDist = dist
+                            nearestBody = body
                         end
                     end
-                    burnState = picked and "tp2" or "tp1"
-                elseif burnState == "tp2" then
+                end
+            end
+            
+            if nearestBody then
+                local targetRoot = nearestBody:FindFirstChild("HumanoidRootPart") or nearestBody.PrimaryPart
+                if targetRoot then
                     hrp.AssemblyLinearVelocity = Vector3.zero
                     hrp.AssemblyAngularVelocity = Vector3.zero
-                    hrp.CFrame = CFrame.new(8115, 81, 3551)
-                    burnState = "burn"
-                elseif burnState == "burn" then
-                    local nearestPrompt = nil
-                    local shortestDist = 5
-                    if incRoom then
-                        for _, desc in ipairs(incRoom:GetDescendants()) do
-                            if desc:IsA("ProximityPrompt") then
-                                local parentPart = desc.Parent
-                                if parentPart and parentPart:IsA("BasePart") then
-                                    local dist = (parentPart.Position - hrp.Position).Magnitude
-                                    if dist <= 5 and dist < shortestDist then
-                                        shortestDist = dist
-                                        nearestPrompt = desc
-                                    end
+                    hrp.CFrame = CFrame.new(targetRoot.Position.X, targetRoot.Position.Y + 3, targetRoot.Position.Z)
+                    task.wait(0.3)
+                    
+                    local prompt = getPrompt(nearestBody)
+                    if prompt then
+                        pcall(function()
+                            prompt.MaxActivationDistance = 10000
+                            prompt.RequiresLineOfSight = false
+                        end)
+                        firePrompt(prompt)
+                    end
+                    
+                    task.wait(0.5)
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                    hrp.CFrame = originalCFrame
+                end
+            end
+        end)
+    end
+})
+
+local autoBurnEnabled = false
+local burnConn = nil
+local burnThrottle = 0
+local burnState = "tp1"
+
+GuardMain:Toggle({
+    Title = "Auto Burn Coffins",
+    Default = false,
+    Callback = function(state)
+        autoBurnEnabled = state
+        if burnConn then burnConn:Disconnect() burnConn = nil end
+        if not autoBurnEnabled then return end
+        
+        burnConn = RunService.Heartbeat:Connect(function()
+            if not autoBurnEnabled then return end
+            local now = tick()
+            if now - burnThrottle < 0.2 then return end
+            burnThrottle = now
+            
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            
+            local data = Workspace:FindFirstChild("Data")
+            local incRoom = data and data:FindFirstChild("IncinerationRoom")
+            local pickupFolder = incRoom and incRoom:FindFirstChild("PickupCoffins")
+            
+            if burnState == "tp1" then
+                if pickupFolder and #pickupFolder:GetChildren() > 0 then
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    hrp.AssemblyAngularVelocity = Vector3.zero
+                    hrp.CFrame = CFrame.new(8119, 82, 3578)
+                    burnState = "pick"
+                end
+            elseif burnState == "pick" then
+                local picked = false
+                if pickupFolder then
+                    for _, child in ipairs(pickupFolder:GetChildren()) do
+                        local prompt = getPrompt(child)
+                        if prompt then
+                            firePrompt(prompt)
+                            picked = true
+                            break
+                        end
+                    end
+                end
+                burnState = picked and "tp2" or "tp1"
+            elseif burnState == "tp2" then
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+                hrp.CFrame = CFrame.new(8115, 81, 3551)
+                burnState = "burn"
+            elseif burnState == "burn" then
+                local nearestPrompt = nil
+                local shortestDist = 5
+                if incRoom then
+                    for _, desc in ipairs(incRoom:GetDescendants()) do
+                        if desc:IsA("ProximityPrompt") then
+                            local parentPart = desc.Parent
+                            if parentPart and parentPart:IsA("BasePart") then
+                                local dist = (parentPart.Position - hrp.Position).Magnitude
+                                if dist <= 5 and dist < shortestDist then
+                                    shortestDist = dist
+                                    nearestPrompt = desc
                                 end
                             end
                         end
                     end
-                    if nearestPrompt and nearestPrompt.Enabled then pcall(fireproximityprompt, nearestPrompt) end
-                    if not char:FindFirstChild("Coffin", true) then burnState = "tp1" end
                 end
-            end)
-        end
-    })
-    local GuardKitchen = GuardTab:CreateSubTab({ Title = "Kitchen", Icon = "chef-hat", Default = false })
-    GuardKitchen:Button({
-        Title = "Auto Kitchen",
-        Callback = function()
-            task.spawn(function()
-                local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                if not hrp then return end
-                local kitchen = Workspace:FindFirstChild("Data") and Workspace.Data:FindFirstChild("Kitchen")
-                if not kitchen then return end
-                local boxes = kitchen:FindFirstChild("Boxes")
-                local pots = kitchen:FindFirstChild("Pots")
-                if not boxes or not pots then return end
-                local potTargets = {
-                    { pos = Vector3.new(8198, 101, 3642) }, { pos = Vector3.new(8203, 101, 3643) },
-                    { pos = Vector3.new(8207, 101, 3642) }, { pos = Vector3.new(8197, 101, 3656) },
-                    { pos = Vector3.new(8203, 101, 3656) }, { pos = Vector3.new(8208, 101, 3656) }
-                }
-                local function triggerNearestPrompt(parentObj, targetPos)
-                    local closest, dist = nil, math.huge
-                    for _, desc in ipairs(parentObj:GetDescendants()) do
-                        if desc:IsA("ProximityPrompt") and desc.Enabled then
-                            local pPos = desc.Parent:IsA("BasePart") and desc.Parent.Position or (desc.Parent:IsA("Model") and desc.Parent:GetPivot().Position)
-                            if pPos then
-                                local d = (pPos - targetPos).Magnitude
-                                if d < dist then dist = d closest = desc end
-                            end
+                if nearestPrompt then firePrompt(nearestPrompt) end
+                if not char:FindFirstChild("Coffin", true) then burnState = "tp1" end
+            end
+        end)
+    end
+})
+
+local GuardKitchen = GuardTab:CreateSubTab({ Title = "Kitchen", Icon = "chef-hat", Default = false })
+
+GuardKitchen:Button({
+    Title = "Auto Cook",
+    Callback = function()
+        task.spawn(function()
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            
+            local kitchen = Workspace:FindFirstChild("Data") and Workspace.Data:FindFirstChild("Kitchen")
+            if not kitchen then return end
+            
+            local boxes = kitchen:FindFirstChild("Boxes")
+            local pots = kitchen:FindFirstChild("Pots")
+            if not boxes or not pots then return end
+            
+            local potTargets = {
+                { pos = Vector3.new(8198, 101, 3642) }, { pos = Vector3.new(8203, 101, 3643) },
+                { pos = Vector3.new(8207, 101, 3642) }, { pos = Vector3.new(8197, 101, 3656) },
+                { pos = Vector3.new(8203, 101, 3656) }, { pos = Vector3.new(8208, 101, 3656) }
+            }
+            
+            local function triggerNearestPrompt(parentObj, targetPos)
+                local closest, dist = nil, math.huge
+                for _, desc in ipairs(parentObj:GetDescendants()) do
+                    if desc:IsA("ProximityPrompt") and desc.Enabled then
+                        local pPos = desc.Parent:IsA("BasePart") and desc.Parent.Position or (desc.Parent:IsA("Model") and desc.Parent:GetPivot().Position)
+                        if pPos then
+                            local d = (pPos - targetPos).Magnitude
+                            if d < dist then dist = d; closest = desc end
                         end
                     end
-                    if closest then pcall(fireproximityprompt, closest) end
                 end
-                local function grabIngredients()
+                if closest then firePrompt(closest) end
+            end
+            
+            local function grabIngredients()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+                hrp.CFrame = CFrame.new(8199, 101, 3628)
+                task.wait(0.25)
+                
+                local grabbedVeg, grabbedBeef = false, false
+                for _, model in ipairs(boxes:GetChildren()) do
+                    if not grabbedVeg and model.Name == "Vegetables" then
+                        local prompt = getPrompt(model)
+                        if prompt then
+                            firePrompt(prompt)
+                            grabbedVeg = true
+                            task.wait(0.15)
+                        end
+                    elseif not grabbedBeef and model.Name == "Beef" then
+                        local prompt = getPrompt(model)
+                        if prompt then
+                            firePrompt(prompt)
+                            grabbedBeef = true
+                            task.wait(0.15)
+                        end
+                    end
+                    if grabbedVeg and grabbedBeef then break end
+                end
+            end
+            
+            for _, target in ipairs(potTargets) do
+                grabIngredients()
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                hrp.AssemblyAngularVelocity = Vector3.zero
+                hrp.CFrame = CFrame.new(target.pos)
+                task.wait(0.25)
+                triggerNearestPrompt(pots, target.pos)
+                task.wait(0.2)
+            end
+        end)
+    end
+})
+
+local autoStoreEnabled = false
+local storeConn = nil
+
+GuardKitchen:Toggle({
+    Title = "Auto Store Cooked Food",
+    Default = false,
+    Callback = function(state)
+        autoStoreEnabled = state
+        if storeConn then storeConn:Disconnect(); storeConn = nil end
+        if not autoStoreEnabled then return end
+        
+        storeConn = RunService.Heartbeat:Connect(function()
+            if not autoStoreEnabled then return end
+            
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            
+            local potsFolder = Workspace:FindFirstChild("Data") 
+                and Workspace.Data:FindFirstChild("Kitchen") 
+                and Workspace.Data.Kitchen:FindFirstChild("Pots")
+            
+            local storePart = Workspace:FindFirstChild("Data") 
+                and Workspace.Data:FindFirstChild("GuardQuarters") 
+                and Workspace.Data.GuardQuarters:FindFirstChild("Armoury") 
+                and Workspace.Data.GuardQuarters.Armoury:FindFirstChild("Misc") 
+                and Workspace.Data.GuardQuarters.Armoury.Misc:FindFirstChild("StoreFood")
+            
+            if not potsFolder or not storePart then return end
+            
+            local cookedPot = nil
+            for _, pot in ipairs(potsFolder:GetChildren()) do
+                if pot.Name == "Pot" then
+                    local takePrompt = pot:FindFirstChild("TakeFoodPrompt")
+                    if takePrompt and takePrompt.Enabled then
+                        cookedPot = pot
+                        break
+                    end
+                end
+            end
+            
+            if cookedPot then
+                local takePrompt = cookedPot:FindFirstChild("TakeFoodPrompt")
+                local potPart = cookedPot:FindFirstChildWhichIsA("BasePart", true)
+                
+                if takePrompt and potPart then
                     hrp.AssemblyLinearVelocity = Vector3.zero
                     hrp.AssemblyAngularVelocity = Vector3.zero
-                    hrp.CFrame = CFrame.new(8199, 101, 3628)
-                    task.wait(0.25)
-                    local grabbedVeg, grabbedBeef = false, false
-                    for _, model in ipairs(boxes:GetChildren()) do
-                        if not grabbedVeg and model.Name == "Vegetables" then
-                            local prompt = model:FindFirstChildWhichIsA("ProximityPrompt", true)
-                            if prompt and prompt.Enabled then
-                                pcall(fireproximityprompt, prompt)
-                                grabbedVeg = true
-                                task.wait(0.15)
-                            end
-                        elseif not grabbedBeef and model.Name == "Beef" then
-                            local prompt = model:FindFirstChildWhichIsA("ProximityPrompt", true)
-                            if prompt and prompt.Enabled then
-                                pcall(fireproximityprompt, prompt)
-                                grabbedBeef = true
-                                task.wait(0.15)
-                            end
-                        end
-                        if grabbedVeg and grabbedBeef then break end
-                    end
-                end
-                for _, target in ipairs(potTargets) do
-                    grabIngredients()
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                    hrp.CFrame = CFrame.new(target.pos)
-                    task.wait(0.25)
-                    triggerNearestPrompt(pots, target.pos)
-                    task.wait(0.2)
-                end
-            end)
-        end
-    })
-    local autoStoreEnabled = false
-    local storeConn = nil
-    local storeState = "idle"
-    local storePot = nil
-    GuardKitchen:Toggle({
-        Title = "Auto Store Cooked Food", Default = false,
-        Callback = function(state)
-            autoStoreEnabled = state
-            if storeConn then storeConn:Disconnect() storeConn = nil end
-            if not autoStoreEnabled then storeState = "idle" storePot = nil return end
-            storeConn = RunService.Heartbeat:Connect(function()
-                if not autoStoreEnabled then return end
-                local char = LocalPlayer.Character
-                local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                if not hrp then return end
-                local potsFolder = Workspace:FindFirstChild("Data") and Workspace.Data:FindFirstChild("Kitchen") and Workspace.Data.Kitchen:FindFirstChild("Pots")
-                local storePart = Workspace:FindFirstChild("Data") and Workspace.Data:FindFirstChild("GuardQuarters") and Workspace.Data.GuardQuarters:FindFirstChild("Armoury") and Workspace.Data.GuardQuarters.Armoury:FindFirstChild("Misc") and Workspace.Data.GuardQuarters.Armoury.Misc:FindFirstChild("StoreFood")
-                if not potsFolder or not storePart then return end
-                if storeState == "idle" then
-                    for _, pot in ipairs(potsFolder:GetChildren()) do
-                        if pot.Name == "Pot" then
-                            local takePrompt = pot:FindFirstChild("TakeFoodPrompt")
-                            if takePrompt and takePrompt.Enabled then storePot = pot storeState = "take" break end
-                        end
-                    end
-                elseif storeState == "take" then
-                    local potPart = storePot:FindFirstChildWhichIsA("BasePart", true)
-                    if potPart then
-                        hrp.AssemblyLinearVelocity = Vector3.zero
-                        hrp.AssemblyAngularVelocity = Vector3.zero
-                        hrp.CFrame = potPart.CFrame + Vector3.new(0, 3, 0)
-                        local takePrompt = storePot:FindFirstChild("TakeFoodPrompt")
-                        if takePrompt then pcall(fireproximityprompt, takePrompt) end
-                        storeState = "wait_plate"
-                    end
-                elseif storeState == "wait_plate" then
-                    if char:FindFirstChild("Plate") then storeState = "teleport" end
-                elseif storeState == "teleport" then
+                    hrp.CFrame = potPart.CFrame + Vector3.new(0, 3, 0)
+                    task.wait(0.3)
+                    
+                    firePrompt(takePrompt)
+                    task.wait(0.3)
+                    
                     hrp.AssemblyLinearVelocity = Vector3.zero
                     hrp.AssemblyAngularVelocity = Vector3.zero
                     hrp.CFrame = CFrame.new(8218, 101, 3648)
-                    storeState = "store"
-                elseif storeState == "store" then
-                    local storePrompt = storePart:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if storePrompt then pcall(fireproximityprompt, storePrompt) end
-                    storeState = "idle"
-                    storePot = nil
+                    task.wait(0.3)
+                    
+                    local storePrompt = getPrompt(storePart)
+                    firePrompt(storePrompt)
+                    task.wait(0.3)
                 end
-            end)
+            end
+        end)
+    end
+})
+
+local SettingsTab = Window:CreateTab({ Title = "Settings", Icon = "settings" })
+
+local configNameInput = SettingsTab:TextBox({
+    Title = "Config Name",
+    Placeholder = "Enter config name...",
+    Default = "Default"
+})
+
+local configDropdown = SettingsTab:Dropdown({
+    Title = "Select Config",
+    Options = (function()
+        local list = {"None"}
+        if isfolder and isfolder("Config") then
+            for _, f in ipairs(listfiles("Config")) do
+                local name = string.match(f, "([^/\\]+)%.json$")
+                if name then table.insert(list, name) end
+            end
         end
-    })
-end
+        return list
+    end)(),
+    Callback = function(val)
+        if val == "None" then return end
+        configNameInput:SetText(val)
+    end
+})
+
+SettingsTab:Button({
+    Title = "Save Config",
+    Callback = function()
+        local name = configNameInput:GetValue()
+        if name == "" or name == "None" then return end
+        KazeUI:SaveConfig(name)
+        configDropdown:Refresh((function()
+            local list = {"None"}
+            if isfolder and isfolder("Config") then
+                for _, f in ipairs(listfiles("Config")) do
+                    local n = string.match(f, "([^/\\]+)%.json$")
+                    if n then table.insert(list, n) end
+                end
+            end
+            return list
+        end)())
+    end
+})
+
+SettingsTab:Button({
+    Title = "Load Config",
+    Callback = function()
+        local name = configNameInput:GetValue()
+        if name == "" or name == "None" then return end
+        KazeUI:LoadConfig(name)
+    end
+})
+
+SettingsTab:Button({
+    Title = "Delete Config",
+    Callback = function()
+        local name = configNameInput:GetValue()
+        if name == "" or name == "None" then return end
+        if delfile then
+            pcall(delfile, "Config/" .. name .. ".json")
+            configDropdown:Refresh((function()
+                local list = {"None"}
+                if isfolder and isfolder("Config") then
+                    for _, f in ipairs(listfiles("Config")) do
+                        local n = string.match(f, "([^/\\]+)%.json$")
+                        if n then table.insert(list, n) end
+                    end
+                end
+                return list
+            end)())
+        end
+    end
+})
