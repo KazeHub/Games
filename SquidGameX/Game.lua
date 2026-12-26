@@ -4330,6 +4330,108 @@ GuardKitchen:Toggle({
     end
 })
 
+local EventTab = Window:CreateTab({ Title = "Event", Icon = "sparkles" })
+local SnowballSub = EventTab:CreateSubTab({ Title = "Snowball Fight", Icon = "snowflake", Default = true })
+
+local snowAimEnabled = false
+local snowAimConn = nil
+local snowAimLastFire = 0
+local snowActivateConn = nil
+local lastTool = nil
+
+local function findSpawnFolder()
+    local map = Workspace:FindFirstChild("Map")
+    if not map then return nil end
+    for _, child in ipairs(map:GetChildren()) do
+        local inner = child:FindFirstChild("Map") or child
+        local xmas = inner and inner:FindFirstChild("Christmas")
+        if xmas then
+            local spawn = xmas:FindFirstChild("Spawn")
+            if spawn then return spawn end
+        end
+    end
+    local xmas = map:FindFirstChild("Christmas", true)
+    return xmas and xmas:FindFirstChild("Spawn", true)
+end
+
+local function getSnowmanHead()
+    local spawn = findSpawnFolder()
+    if not spawn then return nil end
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local myPos = root and root.Position or Vector3.zero
+    local bestHead, bestDist = nil, math.huge
+    for _, obj in ipairs(spawn:GetChildren()) do
+        if obj.Name == "Snowman" then
+            local head = obj:FindFirstChild("Head", true)
+            if head and head:IsA("BasePart") then
+                local d = (head.Position - myPos).Magnitude
+                if d < bestDist then
+                    bestDist = d
+                    bestHead = head
+                end
+            end
+        end
+    end
+    return bestHead
+end
+
+local function fireSnowball(targetPos)
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local sb = char and char:FindFirstChild("Snowball")
+    if not sb then return end
+    local remote = sb:FindFirstChild("RemoteEvent")
+    if not remote then return end
+    local origin = root.Position + Vector3.new(0, 1.5, 0)
+    pcall(function()
+        remote:FireServer(origin, targetPos)
+    end)
+end
+
+SnowballSub:Toggle({
+    Title = "Auto Aim Snowball (Head)",
+    Description = "Equip Snowball To Work",
+    Default = false,
+    Callback = function(state)
+        snowAimEnabled = state
+        if snowAimConn then snowAimConn:Disconnect() snowAimConn = nil end
+        if snowActivateConn then snowActivateConn:Disconnect() snowActivateConn = nil end
+        lastTool = nil
+        snowAimLastFire = 0
+        if not state then return end
+
+        snowAimConn = RunService.Heartbeat:Connect(function()
+            if not snowAimEnabled then return end
+            local now = tick()
+            if now - snowAimLastFire < 0.08 then return end
+
+            local char = LocalPlayer.Character
+            local equipped = char and char:FindFirstChild("Snowball")
+            if not (equipped and equipped:IsA("Tool")) then return end
+
+            if lastTool ~= equipped then
+                if snowActivateConn then snowActivateConn:Disconnect() snowActivateConn = nil end
+                lastTool = equipped
+                snowActivateConn = equipped.Activated:Connect(function()
+                    if not snowAimEnabled then return end
+                    local head = getSnowmanHead()
+                    if head then
+                        fireSnowball(head.Position)
+                    end
+                end)
+            end
+
+            local head = getSnowmanHead()
+            if not head then return end
+
+            snowAimLastFire = now
+            fireSnowball(head.Position)
+        end)
+    end
+})
+
 local SettingsTab = Window:CreateTab({ Title = "Settings", Icon = "settings" })
 
 local configNameInput = SettingsTab:TextBox({
